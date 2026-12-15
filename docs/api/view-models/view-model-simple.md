@@ -14,9 +14,9 @@ All members are optional except that you usually keep your own reactive state an
 
 | Member | Description |
 | --- | --- |
-| `id?: string` | Unique instance id. Optional on the class; React / Solid generate one when creating the instance. Pass `config.id` when using `ViewModelStore` directly. |
-| `parentViewModel?: ParentViewModel` | React / Solid integrations assign this to simple VMs from the active parent after calling `mount()`; direct store registration exposes the parent through `init(config)` but does not assign this property. |
-| `init?(config)` | Called when the instance is connected to a [`ViewModelStore`](/api/view-model-store/interface). |
+| `id?: string` | The default factory preserves an ID defined on the class. The store uses the registration key for lookup and cleanup, even when it differs from the instance ID. |
+| `parentViewModel?: ParentViewModel` | React assigns the active parent before `mount()`. Solid assigns it after `mount()`. Direct store registration passes the parent to `init(config)` without assigning this property. |
+| `init?(config)` | Called when the instance connects to a [`ViewModelStore`](/api/view-model-store/interface) or when the integration initializes it locally without a store. |
 | `mount?()` / `unmount?()` | Optional lifecycle hooks. |
 | `setPayload?(payload)` | Optional payload updates from the view layer. |
 

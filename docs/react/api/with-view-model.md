@@ -104,17 +104,16 @@ If omitted, React [`useId()`](https://react.dev/reference/react/useId) is used (
 ### `reactHook`  
 Function to invoke additional React hooks in the resulting component.   
 
-:::info This React hook calls before everything what happens inside `withViewModel` HOC.
-This can be helpful for preprocessing input data.
-:::
+The wrapper calls `reactHook` after resolving the payload and creating or retrieving the model. Use [`getPayload`](#getpayload) to transform input data. A MobX update can render the observed view without running this wrapper hook again.
 
 Example:   
 ```tsx
 import { ViewModelBase } from "mobx-view-model";
 import { withViewModel, type WithViewModelReactHook } from "mobx-view-model-react";
+import { useDebugValue } from "react";
 
 const useSuperReactHook: WithViewModelReactHook = (props) => {
-  props.foo = 1;
+  useDebugValue(props.payload);
 }
 
 class YourVM extends ViewModelBase {}
