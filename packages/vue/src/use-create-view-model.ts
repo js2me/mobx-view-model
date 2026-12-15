@@ -9,7 +9,11 @@ import {
 } from 'mobx-view-model';
 import { computed, unref, useId, watch } from 'vue';
 import type { AnyObject, Class, IsPartial } from 'yummies/types';
-import { releaseModel, useModelLifecycle } from './model-lifecycle.js';
+import {
+  type ModelBinding,
+  releaseModel,
+  useModelLifecycle,
+} from './model-lifecycle.js';
 import { registerModelRevision } from './model-revision.js';
 import type {
   UseCreateViewModelConfig,
@@ -46,57 +50,68 @@ function createModel(
   return model;
 }
 
+function prepareAnchors(
+  config: ViewModelCreateConfig<any>,
+  binding: ModelBinding,
+) {
+  const { viewModels: store, anchors, VM } = config;
+  if (!store || !anchors?.length) return;
+  const rollback = store[_internals.prepareAnchorRollback]?.(VM, anchors);
+  // Custom stores without rollback support publish links after setup.
+  if (!rollback) binding.linkAnchors = () => store.link(VM, ...anchors);
+  return rollback;
+}
+
 function initializeModel(
   model: AnyViewModel | AnyViewModelSimple,
   config: ViewModelCreateConfig<any>,
   reused: boolean,
 ) {
   const store = config.viewModels ?? null;
-  const { anchors } = config;
-  const rollback = anchors?.length
-    ? store?.[_internals.prepareAnchorRollback]?.(config.VM, anchors)
-    : undefined;
-  // Custom stores without rollback support publish links after setup.
-  const deferredLink =
-    store && anchors?.length && !rollback
-      ? () => store.link(config.VM, ...anchors)
-      : undefined;
-  const simple = isViewModelSimple(model);
-  const revision = simple ? registerModelRevision(model) : null;
-  let previousProps: AnyObject | undefined;
+  const binding: ModelBinding = { reused };
+  let rollback: (() => void) | undefined;
   try {
+    rollback = prepareAnchors(config, binding);
+    const simple = isViewModelSimple(model);
+    const revision = simple ? registerModelRevision(model) : null;
     if (!reused) {
       if (store) {
         store.connect(
           model,
-          deferredLink ? { ...config, anchors: undefined } : config,
+          binding.linkAnchors ? { ...config, anchors: undefined } : config,
         );
       } else {
         model.init?.({ ...config, viewModels: undefined });
       }
-      if (!simple && config.props) previousProps = _internals.emptyObject;
+      if (!simple && config.props)
+        binding.previousProps = _internals.emptyObject;
     } else {
       if (!simple && config.props) {
-        previousProps = model[_internals.setComponentProps]?.(config.props);
+        binding.previousProps = model[_internals.setComponentProps]?.(
+          config.props,
+        );
       }
-      if (!deferredLink && anchors?.length) store?.link(config.VM, ...anchors);
+      if (rollback && config.anchors) store?.link(config.VM, ...config.anchors);
     }
 
     if (simple) model.parentViewModel = config.parentViewModel;
     // Newly constructed full models already received their payload.
     if (simple || reused) model.setPayload?.(config.payload);
     if (reused && revision) revision.value++;
-    useModelLifecycle(model, store, previousProps, deferredLink);
+    useModelLifecycle(model, store, binding);
+    return revision;
   } catch (error) {
     // Vue may never run unmount hooks for a failed setup.
-    rollback?.();
-    if (!reused) releaseModel(model, store);
-    else if (!simple && previousProps) {
-      model[_internals.setComponentProps]?.(previousProps);
+    try {
+      rollback?.();
+    } finally {
+      if (!reused) releaseModel(model, store);
+      else if (binding.previousProps && !isViewModelSimple(model)) {
+        model[_internals.setComponentProps]?.(binding.previousProps);
+      }
     }
     throw error;
   }
-  return revision;
 }
 
 // A full model also satisfies ViewModelSimple structurally. Do not let the
