@@ -14,6 +14,7 @@ import * as annotation from 'yummies/mobx';
 import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
 import type { Maybe } from 'yummies/types';
 import type { DevtoolsInspector } from '../devtools-inspector';
+import { readPropertyValue } from '../editing/mobx-edit-adapter';
 import { PropertyEditor } from '../editing/property-editor';
 import type { SetEntryIdentity } from '../editing/set-entry-identity';
 import {
@@ -83,7 +84,7 @@ export class PropertyListItem extends ListItem<any> {
   }
 
   get data(): any {
-    this.dataWatchAtom.reportObserved();
+    const observed = this.dataWatchAtom.reportObserved();
 
     if (this.getPreview) {
       return this.getPreview();
@@ -119,7 +120,7 @@ export class PropertyListItem extends ListItem<any> {
     }
 
     try {
-      return Reflect.get(this.parent.data, this.property);
+      return readPropertyValue(this.parent.data, this.property, observed);
     } catch {
       return INACCESSIBLE;
     }

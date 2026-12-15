@@ -155,8 +155,16 @@ checks. Nested plain snapshot edits pin the nearest computed owner. Observable
 outputs are edited in place, and the parent getter can still replace them when
 its dependencies change. Class instances returned by computeds are also edited
 in place, preserving their prototype, private state and shared identity.
-MobX-specific override internals are isolated in one
-adapter; the shared-runtime behavior is tested with MobX 6.15.
+The standalone script also supports Stage 3 `@computed` getters and
+`@observable accessor` fields. If the application bundles its own MobX,
+the panel tracks computed values through that instance and releases the
+subscriptions when the rows are no longer observed. The tests cover isolated
+MobX 6 and 7 runtimes and the older dependency format used by MobX 6.12.
+
+Pages that block `unsafe-eval` can still edit JSON values (including
+double-quoted strings), `undefined`, `NaN`, `Infinity`, `-Infinity` and decimal
+BigInt literals. Other JavaScript expressions require permission to evaluate
+code on the host page.
 
 Set rows use value identity rather than insertion index. Direct replacement
 adds the replacement and removes the old member; other members are untouched.
