@@ -53,3 +53,25 @@ jobs:
         env:
           CI: true
           GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Attach Chrome extension to the DevTools release
+        if: steps.pub-or-release-pr.outputs.hasChangesets == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(node -p 'const pkg = require("./packages/devtools/package.json"); pkg.name + "@" + pkg.version')
+          # sborshik creates tags at HEAD. This also covers retries after npm
+          # publication, when Changesets no longer reports published packages.
+          matching_tag=$(git tag --points-at HEAD --list "$tag")
+          if [[ "$matching_tag" != "$tag" ]]; then
+            echo "No DevTools release for this commit."
+            exit 0
+          fi
+
+          archive=$(python3 .github/scripts/package-chrome-extension.py "$RUNNER_TEMP")
+          assets=$(gh release view "$tag" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
+          if grep -Fxq "$(basename "$archive")" <<< "$assets"; then
+            echo "Chrome extension already attached to $tag."
+            exit 0
+          fi
+          gh release upload "$tag" "$archive" --clobber

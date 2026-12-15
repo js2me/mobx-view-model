@@ -4,9 +4,16 @@ Click **MobX View Models** in the Chrome toolbar to inspect your application in 
 
 ![Chrome side panel editing a counter and tracking its changes next to the documentation demo](../../docs/public/devtools-chrome-side-panel.png)
 
-## Install from source
+## Install from GitHub Releases
 
-This private workspace builds an unpacked Manifest V3 extension for Chrome 116 or later. No npm publishing step or popup script is required. Use Node.js 24 and the pnpm version pinned in the root `package.json`. From the repository root, run
+1. Open the latest [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) tagged `mobx-view-model-devtools@…`. Starting with DevTools 0.6.0, **Assets** includes `mobx-view-model-chrome-extension-<version>.zip`. The filename uses the extension's own manifest version.
+2. Extract the ZIP. In Chrome 116 or later, open `chrome://extensions` and enable **Developer mode**.
+3. Click **Load unpacked** and select the extracted directory containing `manifest.json`.
+4. Pin **MobX View Models** from Chrome's Extensions menu. Open your application and click the icon.
+
+## Build from source
+
+This private workspace builds an unpacked Manifest V3 extension. No npm publishing step or popup script is required. Use Node.js 24 and the pnpm version pinned in the root `package.json`. From the repository root, run
 
 ```sh
 corepack enable
@@ -14,17 +21,15 @@ pnpm install
 pnpm build:extension
 ```
 
-1. Open `chrome://extensions` and enable **Developer mode**.
-2. Click **Load unpacked** and select `packages/chrome-extension/dist`, the directory containing `manifest.json`.
-3. Pin **MobX View Models** from Chrome's Extensions menu. Open your application and click the icon.
+Follow the installation steps above using `packages/chrome-extension/dist` as the unpacked directory. After a rebuild, reload the extension on `chrome://extensions` and reopen the panel.
+
+## Open the inspector
 
 The side panel follows the active tab in its window. Click the icon again to grant access to a new tab or after crossing origins. Chrome restricts extensions on internal pages such as `chrome://extensions`.
 
 To use DevTools, open it on the application and select **View Models**. On narrow screens, check the **»** menu.
 
 ![Two stores and a live property editor in Chrome DevTools](../../docs/public/devtools-chrome.png)
-
-After a rebuild, reload the extension on `chrome://extensions` and reopen the panel.
 
 ## Inspect an application
 
@@ -65,3 +70,5 @@ Run the following from the repository root to build and test the real extension 
 pnpm --filter ./packages/chrome-extension exec playwright install chromium
 pnpm test:extension
 ```
+
+CI packages the contents of `dist` with `python3 .github/scripts/package-chrome-extension.py <output-directory>` and runs the browser tests from the extracted ZIP. The release workflow attaches the ZIP only when the DevTools version tag points to the built commit. Rerunning that workflow on the same commit can recover a missing or interrupted upload.
