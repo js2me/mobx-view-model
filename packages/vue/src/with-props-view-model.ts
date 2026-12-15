@@ -6,6 +6,7 @@ import type {
 } from 'mobx-view-model';
 import type { Component, VNode } from 'vue';
 import type { AnyObject, Class, EmptyObject } from 'yummies/types';
+import { allPropsAsPayload } from './component-adapter.js';
 import type { VRenderFn } from './types.js';
 import {
   type AllViewModelPropsKeys,
@@ -60,8 +61,6 @@ export type PropsViewModelSimpleHocConfig<VM> = Omit<
   ViewModelSimpleHocConfig<VM>,
   'getPayload'
 >;
-
-const allPropsAsPayload = (props: AnyObject) => ({ ...props });
 
 /**
  * Like `withViewModel`, but treats all component props as the ViewModel payload.

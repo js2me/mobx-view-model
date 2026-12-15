@@ -22,4 +22,6 @@ export const User = withPropsViewModel(UserVM, ({ model, userId }) =>
 
 Adding, replacing or removing a top-level prop sends a fresh shallow payload to `setPayload` on the same model. This also works for simple models. To signal a change inside a nested object, replace that prop with a new object.
 
+If the model has a field named `payload`, the view receives that field directly as `props.payload`. The same value is available at `props.model.payload.payload`.
+
 The optional third argument accepts the same configuration as `withViewModel`, except `getPayload`. The resulting component supports `.connect(anchor)` and typed `useViewModel(User)` lookup.

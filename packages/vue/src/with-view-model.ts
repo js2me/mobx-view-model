@@ -16,7 +16,11 @@ import type {
   IsPartial,
   Maybe,
 } from 'yummies/types';
-import { asCallableComponent, useComponentProps } from './component-adapter.js';
+import {
+  allPropsAsPayload,
+  asCallableComponent,
+  useComponentProps,
+} from './component-adapter.js';
 import { getModelRevision } from './model-revision.js';
 import { observer } from './observer.js';
 import { provideRenderDependency } from './render-dependencies.js';
@@ -243,8 +247,9 @@ export function withViewModel(
       return () => {
         if (!isRenderAllowed())
           return Fallback ? h(Fallback as Component) : null;
-        const { payload: _payload, ...rest } = allProps;
-        return h(View, { ...rest, model }, ctx.slots);
+        const viewProps: AnyObject = { ...allProps, model };
+        if (getPayload !== allPropsAsPayload) delete viewProps.payload;
+        return h(View, viewProps, ctx.slots);
       };
     },
   });

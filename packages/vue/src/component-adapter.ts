@@ -12,6 +12,10 @@ import {
   shallowReadonly,
   watch,
 } from 'vue';
+import type { AnyObject } from 'yummies/types';
+
+/** Direct props are both the payload source and the complete view props. */
+export const allPropsAsPayload = (props: AnyObject) => ({ ...props });
 
 /** Keep setup and cleanup on a real Vue instance even for Component(props). */
 export function asCallableComponent<Props extends object>(

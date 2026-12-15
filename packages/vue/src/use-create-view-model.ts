@@ -21,6 +21,32 @@ const EMPTY_OBJECT = Object.freeze({});
 const resolvePayload = (source: any) =>
   typeof source === 'function' ? source() : unref(source);
 
+function createModel(
+  config: ViewModelCreateConfig<any>,
+): AnyViewModel | AnyViewModelSimple {
+  const store = config.viewModels;
+  config.data = (store?.resource ?? viewModelsConfig.resource)?.read(config.id);
+  if (!store) {
+    const model = (config.factory ?? viewModelsConfig.factory)(config);
+    if (isViewModelSimple(model)) model.id ??= config.id;
+    model.init?.({ ...config, viewModels: undefined });
+    return model;
+  }
+
+  const model = store.create(config);
+  // The store registers by config.id but indexes and releases by model.id.
+  if (model.id !== config.id && isViewModelSimple(model)) {
+    model.id = config.id;
+  }
+  if (model.id !== config.id) {
+    throw new Error(
+      `Expected the model factory to return ID "${config.id}", received "${model.id}".`,
+    );
+  }
+  store.connect(model, config);
+  return model;
+}
+
 // A full model also satisfies ViewModelSimple structurally. Do not let the
 // simple overloads bypass its required payload or its creation config.
 type SimpleClass<T> = Class<T> & (T extends AnyViewModel ? never : unknown);
@@ -87,31 +113,15 @@ export function useCreateViewModel(
   };
   if (store) config.id = store.generateId(config);
   const existing = store?.get(config.id);
-  config.data = existing
-    ? (existing as AnyViewModel).vm?.data
-    : (store?.resource ?? viewModelsConfig.resource)?.read(config.id);
-  const model: AnyViewModel | AnyViewModelSimple =
-    existing ??
-    (store
-      ? store.create(config)
-      : (rawConfig?.factory ?? viewModelsConfig.factory)(config));
-  if (existing) {
-    // A pre-created instance has not seen this component's lookup anchors.
-    if (config.anchors?.length) store?.link(VM, ...config.anchors);
-  } else {
-    // Custom factories may return a simple model without an ID, just like
-    // the default factory. Assign the canonical ID before the store indexes it.
-    if (isViewModelSimple(model)) model.id ??= config.id;
-    if (store) store.connect(model, config);
-    else model.init?.({ ...config, viewModels: undefined });
-  }
-  if (isViewModelSimple(model)) {
-    model.parentViewModel = parentViewModel;
-    model.setPayload?.(initialPayload);
-  }
-  const revision = isViewModelSimple(model)
-    ? registerModelRevision(model)
-    : null;
+  const model = existing ?? createModel(config);
+  // A pre-created instance has not seen this component's lookup anchors.
+  if (existing && config.anchors?.length) store?.link(VM, ...config.anchors);
+  const simple = isViewModelSimple(model);
+  const revision = simple ? registerModelRevision(model) : null;
+  if (simple) model.parentViewModel = parentViewModel;
+  // Only newly constructed full models received this payload in the constructor.
+  if (simple || existing) model.setPayload?.(initialPayload);
+  if (existing && revision) revision.value++;
   useModelLifecycle(model, store);
   watch(resolvedPayload, (next) => {
     model.setPayload?.(next);

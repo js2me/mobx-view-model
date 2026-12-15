@@ -133,33 +133,139 @@ it('OnlyViewModel is callable and returns a live model-owning vnode', async () =
   expect(unmountHook).toHaveBeenCalledOnce();
 });
 
-it('assigns the canonical ID to custom-factory simple models before store indexing and cleans all registrations', () => {
-  const unmountHook = vi.fn();
-  const initHook = vi.fn();
-  class Simple {
-    declare id?: string;
-    init() {
-      initHook(this.id);
+it.each([undefined, 'other'])(
+  'indexes and cleans a factory-created simple model with initial ID %s by its canonical ID',
+  (initialId) => {
+    const unmountHook = vi.fn();
+    const initHook = vi.fn();
+    class Simple {
+      id = initialId;
+      init() {
+        initHook(this.id);
+      }
+      unmount() {
+        unmountHook();
+      }
     }
-    unmount() {
-      unmountHook();
+    const store = new ViewModelStoreBase();
+    const unmountStore = vi.spyOn(store, 'unmount');
+    let model!: Simple;
+    const Child = defineComponent({
+      setup() {
+        model = useCreateViewModel(
+          Simple,
+          {},
+          {
+            VM: Simple,
+            id: 'custom-model',
+            payload: {},
+            factory: () => new Simple(),
+          },
+        );
+        return () => null;
+      },
+    });
+    const result = mount(
+      defineComponent({
+        setup: () => () =>
+          h(ViewModelsProvider, { value: store }, () => h(Child)),
+      }),
+    );
+    try {
+      expect(initHook).toHaveBeenCalledExactlyOnceWith('custom-model');
+      expect(model.id).toBe('custom-model');
+      expect(store.get('custom-model')).toBe(model);
+      expect(store.get(Simple)).toBe(model);
+      expect(store.get('other')).toBeNull();
+      expect(store.getIds(Simple)).toEqual(['custom-model']);
+    } finally {
+      result.unmount();
     }
+    expect(unmountStore).toHaveBeenCalledExactlyOnceWith(model);
+    expect(unmountHook).toHaveBeenCalledOnce();
+    expect(store.getIds(Simple)).toEqual([]);
+    expect(store.get('custom-model')).toBeNull();
+  },
+);
+
+it.each([false, true])(
+  'applies the new payload before rendering a reused full model (mounted: %s)',
+  (mounted) => {
+    class VM extends ViewModelBase<{ count: number }> {}
+    const store = new ViewModelStoreBase();
+    const model = store.define({ VM, id: 'shared', payload: { count: 1 } });
+    if (mounted) model.mount();
+    const setPayload = vi.spyOn(model, 'setPayload');
+    const mountModel = vi.spyOn(model, 'mount');
+    const Page = withViewModel(
+      VM,
+      ({ model }) => h('span', String(model.payload.count)),
+      {
+        id: 'shared',
+      },
+    );
+    const result = mount(
+      defineComponent({
+        setup: () => () =>
+          h(ViewModelsProvider, { value: store }, () =>
+            h(Page, { payload: { count: 2 } }),
+          ),
+      }),
+    );
+    try {
+      expect(store.get(Page)).toBe(model);
+      expect(result.el.textContent).toBe('2');
+      expect(setPayload).toHaveBeenCalledExactlyOnceWith({ count: 2 });
+      if (mounted) expect(mountModel).not.toHaveBeenCalled();
+      else expect(setPayload).toHaveBeenCalledBefore(mountModel);
+    } finally {
+      result.unmount();
+    }
+  },
+);
+
+it('forwards a field named payload only in direct-props mode', async () => {
+  class VM extends ViewModelBase<{ payload: string; label: string }> {}
+  const input = ref({ payload: 'first', label: 'label' });
+  const Direct = withPropsViewModel(VM, ({ model, payload, label }) =>
+    h('span', `${label}/${payload}/${model.payload.payload}`),
+  );
+  const Wrapped = withViewModel(VM, (props) =>
+    h('span', Object.hasOwn(props, 'payload') ? 'leaked' : 'hidden'),
+  );
+  const result = mount(
+    defineComponent({
+      setup: () => () => [
+        h(Direct, input.value),
+        h(Wrapped, { payload: input.value }),
+      ],
+    }),
+  );
+  try {
+    expect(result.el.textContent).toBe('label/first/firsthidden');
+    input.value = { payload: 'second', label: 'next' };
+    await nextTick();
+    expect(result.el.textContent).toBe('next/second/secondhidden');
+  } finally {
+    result.unmount();
   }
+});
+
+it('rejects an inconsistent full-model factory ID before changing the store', () => {
+  class VM extends ViewModelBase {}
   const store = new ViewModelStoreBase();
-  const unmountStore = vi.spyOn(store, 'unmount');
-  let model!: Simple;
   const Child = defineComponent({
     setup() {
-      model = useCreateViewModel(
-        Simple,
-        {},
-        {
-          VM: Simple,
-          id: 'custom-model',
-          payload: {},
-          factory: () => new Simple(),
-        },
-      );
+      expect(() =>
+        useCreateViewModel(
+          VM,
+          {},
+          {
+            id: 'requested',
+            factory: () => new VM({ id: 'other', payload: {} }),
+          },
+        ),
+      ).toThrow(/"requested".*"other"/);
       return () => null;
     },
   });
@@ -170,15 +276,44 @@ it('assigns the canonical ID to custom-factory simple models before store indexi
     }),
   );
   try {
-    expect(initHook).toHaveBeenCalledExactlyOnceWith('custom-model');
-    expect(model.id).toBe('custom-model');
-    expect(store.get('custom-model')).toBe(model);
-    expect(store.getIds(Simple)).toEqual(['custom-model']);
+    expect(store.getIds(VM)).toEqual([]);
+    expect(store.get('requested')).toBeNull();
+    expect(store.get('other')).toBeNull();
   } finally {
     result.unmount();
   }
-  expect(unmountStore).toHaveBeenCalledExactlyOnceWith(model);
-  expect(unmountHook).toHaveBeenCalledOnce();
-  expect(store.getIds(Simple)).toEqual([]);
-  expect(store.get('custom-model')).toBeNull();
+});
+
+it('refreshes existing simple views when a second owner supplies its payload', async () => {
+  class Simple {
+    count = 0;
+    setPayload(payload: { count: number }) {
+      this.count = payload.count;
+    }
+  }
+  const store = new ViewModelStoreBase();
+  vi.spyOn(store, 'generateId').mockReturnValue('shared');
+  const second = ref(false);
+  const Page = withViewModel(Simple, ({ model }) =>
+    h('span', String(model.count)),
+  );
+  const result = mount(
+    defineComponent({
+      setup: () => () =>
+        h(ViewModelsProvider, { value: store }, () => [
+          h(Page, { key: 'one', payload: { count: 1 } }),
+          second.value ? h(Page, { key: 'two', payload: { count: 2 } }) : null,
+        ]),
+    }),
+  );
+  try {
+    expect(result.el.textContent).toBe('1');
+    second.value = true;
+    await nextTick();
+    expect(result.el.textContent).toBe('22');
+    expect(store.getIds(Simple)).toEqual(['shared']);
+  } finally {
+    result.unmount();
+  }
+  expect(store.get(Simple)).toBeNull();
 });
