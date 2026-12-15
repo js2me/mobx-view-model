@@ -1,22 +1,23 @@
 # `useCreateViewModel`
 
-Creates or reuses a model within Vue `setup()`, using the same arguments as `mobx-view-model-solid`:
+`useCreateViewModel(VM, payload?, config?, props?)` creates or reuses a model inside Vue setup. It follows the argument order of `mobx-view-model-react`.
+
+Pass the payload object directly. Models with required payload fields need a payload. Vue setup runs once, so use a reactive object to track changes to its top-level fields.
 
 ```ts
-useCreateViewModel(VM, payload?, config?, props?);
-```
-
-The payload argument is required when the full model has required payload fields; it is optional when all fields are optional. The payload can be a plain object or a getter. Vue `ref` and `computed` sources are supported as an additional convenience. The getter is tracked through Vue's reactivity system; changes call `setPayload` on the same model.
-
-```ts
-import { ref } from 'vue';
+import { reactive } from 'vue';
+import { ViewModelBase } from 'mobx-view-model';
 import { useCreateViewModel } from 'mobx-view-model-vue';
 
-const userId = ref('1');
-const model = useCreateViewModel(UserVM, () => ({ userId: userId.value }));
+class UserVM extends ViewModelBase<{ userId: string }> {}
+
+// Inside setup()
+const payload = reactive({ userId: '1' });
+const model = useCreateViewModel(UserVM, payload);
+payload.userId = '2'; // Calls setPayload on the same model during the next Vue update.
 ```
 
-Call this inside `setup()`. A synchronous model is mounted before the composable returns. Asynchronous mounting starts immediately. For full models, `withViewModel` and `withPropsViewModel` show a fallback until it completes; `OnlyViewModel` hides its content. Simple models render immediately, including those with asynchronous `mount()`. This composable itself does not gate rendering. Cleanup runs when the owner component unmounts. SSR awaits the mount promise in `ssr` mode.
+A synchronous model is mounted before the call returns. Asynchronous mounting starts immediately. For full models, `withViewModel` and `withPropsViewModel` show a fallback until it completes. `OnlyViewModel` hides its content until the model is ready. Simple models render immediately. The hook itself returns the instance immediately. Cleanup runs when the owning component unmounts. SSR awaits the mount promise in `ssr` mode.
 
 ## Configuration
 
@@ -31,16 +32,16 @@ interface UseCreateViewModelConfig<VM extends AnyViewModel> {
 }
 ```
 
-The optional fourth argument supplies model props and overrides `config.props`, just as in Solid:
+The optional fourth argument supplies model props and overrides `config.props`.
 
 ```ts
-const model = useCreateViewModel(UserVM, () => ({ userId: props.userId }), {
+const model = useCreateViewModel(UserVM, payload, {
   id: 'user-page',
   ctx: { source: 'route' },
 }, props);
 ```
 
-Models implementing `ViewModelSimple` accept the payload source and an optional creation config as well. Their `setPayload` receives the resolved payload object.
+Models implementing `ViewModelSimple` also accept a payload object and an optional creation config.
 
 When the store already contains a model with the requested ID, the composable applies the incoming payload before mounting or rendering it. A mounted model stays mounted.
 
@@ -50,17 +51,18 @@ When using a store, the store-generated ID takes precedence over a simple model'
 
 `ViewModelStoreBase` makes component anchors available during `init` and `mount`. If setup throws synchronously, the Vue binding removes only the links it added. With a custom store that cannot roll back links, Vue registers anchors after synchronous setup succeeds and before the first render.
 
-`useCreateViewModel` manages the model lifecycle; `observer(Component)` makes a manually connected Vue view react to MobX state. `withViewModel` and `withPropsViewModel` do both automatically.
+`useCreateViewModel` manages the model lifecycle. For views that also need to track MobX reads, use `withViewModel` or `withPropsViewModel`.
 
 ## Simple-model arguments
 
-The full-model overload accepts `UseCreateViewModelConfig` and an optional fourth props argument. A simple model with `setPayload` accepts `useCreateViewModel(SimpleVM, payloadSource, creationConfig?)`, where the third argument is `ViewModelCreateConfig<SimpleVM>`. A model with no payload can use `useCreateViewModel(SimpleVM)`.
+The full-model overload accepts `UseCreateViewModelConfig` and an optional fourth props argument. A simple model with `setPayload` accepts `useCreateViewModel(SimpleVM, payload, creationConfig?)`, where the third argument is `ViewModelCreateConfig<SimpleVM>`. A model with no payload can use `useCreateViewModel(SimpleVM)`.
 
 ```ts
 // Inside setup():
-const simple = useCreateViewModel(SimpleVM, () => ({ count: count.value }), {
+const counter = reactive({ count: 1 });
+const simple = useCreateViewModel(SimpleVM, counter, {
   VM: SimpleVM,
   id: 'simple-counter',
-  payload: { count: count.value },
+  payload: counter,
 });
 ```

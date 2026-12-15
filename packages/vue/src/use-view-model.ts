@@ -3,17 +3,17 @@ import type {
   AnyViewModelSimple,
   ViewModelLookup,
 } from 'mobx-view-model';
+import { inject } from 'vue';
 import type { AnyObject } from 'yummies/types';
-import { useActiveViewModel } from './use-active-view-model.js';
-import { useViewModelsStore } from './use-view-model-store.js';
+import { ActiveViewModelContext, ViewModelsContext } from './injection-keys.js';
 
 declare const process: { env: { NODE_ENV?: string } };
 
 export const useViewModel = <T extends AnyViewModel | AnyViewModelSimple>(
   vmLookup?: ViewModelLookup<T>,
 ): T => {
-  const viewModels = useViewModelsStore();
-  const activeViewModel = useActiveViewModel();
+  const viewModels = inject(ViewModelsContext, null);
+  const activeViewModel = inject(ActiveViewModelContext, null);
   const model = viewModels?.get(vmLookup);
 
   if (vmLookup == null || !viewModels) {

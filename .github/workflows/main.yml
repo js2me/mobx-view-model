@@ -80,6 +80,9 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Compare Vue and React public APIs
+        run: node scripts/test-vue-react-api.mjs
+
       - name: Test packaged Chrome extension
         run: |
           archive=$(python3 .github/scripts/package-chrome-extension.py "$RUNNER_TEMP")

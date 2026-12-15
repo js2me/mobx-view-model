@@ -1,6 +1,6 @@
 import { ViewModelBase } from 'mobx-view-model';
 import { describe, expect, it } from 'vitest';
-import { defineComponent, h, isRef, nextTick, ref } from 'vue';
+import { defineComponent, h, isRef, nextTick, reactive } from 'vue';
 import { ActiveViewModelProvider } from './providers.js';
 import { mount } from './test-utils.fixture.js';
 import { useCreateViewModel } from './use-create-view-model.js';
@@ -16,7 +16,7 @@ describe('vue integration', () => {
       }
     }
 
-    const payload = ref({ count: 1 });
+    const payload = reactive({ count: 1 });
 
     const Root = defineComponent({
       setup() {
@@ -31,7 +31,7 @@ describe('vue integration', () => {
     expect(isRef(payloads[0])).toBe(false);
     expect(payloads[0]).toEqual({ count: 1 });
 
-    payload.value = { count: 2 };
+    payload.count = 2;
     await nextTick();
 
     expect(payloads.at(-1)).toEqual({ count: 2 });
@@ -49,7 +49,7 @@ describe('vue integration', () => {
       }
     }
 
-    const payload = ref({ count: 1 });
+    const payload = reactive({ count: 1 });
     let model!: BaseVm;
     const Root = defineComponent({
       setup() {
@@ -64,7 +64,7 @@ describe('vue integration', () => {
     expect(model.payload).toEqual({ count: 1 });
     expect(payloadChanges).toEqual([]);
 
-    payload.value = { count: 2 };
+    payload.count = 2;
     await nextTick();
 
     expect(payloadChanges.at(-1)).toEqual({ count: 2 });

@@ -4,12 +4,13 @@ import {
   viewModelsConfig,
 } from 'mobx-view-model';
 import { describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, nextTick, ref } from 'vue';
+import { defineComponent, h, nextTick, reactive, ref } from 'vue';
 import {
   OnlyViewModel,
   useCreateViewModel,
   useViewModel,
   ViewModelsProvider,
+  viewModelPayloadVersions,
   withPropsViewModel,
   withViewModel,
 } from './index.js';
@@ -21,7 +22,7 @@ const flush = async () => {
   await nextTick();
 };
 
-describe('Solid API parity', () => {
+describe('React API parity', () => {
   it('uses the store ID and resource once for creation, lookup and cleanup', async () => {
     class VM extends ViewModelBase<{ label: string }> {}
     const previous = viewModelsConfig.resource;
@@ -88,7 +89,7 @@ describe('Solid API parity', () => {
     }
   });
 
-  it('accepts a payload getter, mounts during setup, and unmounts with the owner', async () => {
+  it('accepts a payload object, mounts during setup, and unmounts with the owner', async () => {
     const count = ref(1);
     const unmountHook = vi.fn();
     class VM extends ViewModelBase<{ count: number }> {
@@ -99,7 +100,7 @@ describe('Solid API parity', () => {
     let model!: VM;
     const Root = defineComponent({
       setup() {
-        model = useCreateViewModel(VM, () => ({ count: count.value }));
+        model = useCreateViewModel(VM, reactive({ count }));
         expect(model.isMounted).toBe(true);
         return () => h('div');
       },
@@ -116,7 +117,7 @@ describe('Solid API parity', () => {
     expect(unmountHook).toHaveBeenCalledOnce();
   });
 
-  it('passes a simple-model getter payload and creation config without wrapping values', async () => {
+  it('passes a simple-model payload and creation config without wrapping values', async () => {
     const received: unknown[] = [];
     const initialized = vi.fn();
     const count = ref(1);
@@ -131,7 +132,7 @@ describe('Solid API parity', () => {
     }
     const Child = defineComponent({
       setup() {
-        useCreateViewModel(VM, () => ({ count: count.value }), {
+        useCreateViewModel(VM, reactive({ count }), {
           VM,
           id: 'simple',
           payload: { count: 1 },
@@ -149,10 +150,13 @@ describe('Solid API parity', () => {
       expect(initialized).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'simple', viewModels: store }),
       );
+      const model = store.get('simple')!;
+      const version = viewModelPayloadVersions.get(model) ?? 0;
       expect(received).toEqual([{ count: 1 }]);
       count.value = 2;
       await nextTick();
       expect(received.at(-1)).toEqual({ count: 2 });
+      expect(viewModelPayloadVersions.get(model)).toBe(version + 1);
     } finally {
       result.unmount();
     }
@@ -318,7 +322,7 @@ describe('Solid API parity', () => {
     }
   });
 
-  it('uses global getPayload and includes live payload in model props and vueHook', async () => {
+  it('uses global getPayload and includes live payload in model props and reactHook', async () => {
     const previous = viewModelsConfig.getPayload;
     const label = ref('one');
     let model!: VM;
@@ -338,7 +342,7 @@ describe('Solid API parity', () => {
         model = vm;
         return h('div', vm.payload.label);
       },
-      { vueHook: hook, ctx: { custom: true } },
+      { reactHook: hook, ctx: { custom: true } },
     );
     const payload = { label: 'raw' };
     const result = mount(
@@ -353,6 +357,7 @@ describe('Solid API parity', () => {
         expect.objectContaining({ label: 'one', payload }),
         { custom: true },
         null,
+        undefined,
       );
       label.value = 'two';
       await flush();
@@ -441,4 +446,30 @@ describe('Solid API parity', () => {
       result.unmount();
     }
   });
+});
+
+it('preserves the identity and prototype of class payloads', () => {
+  class Payload {
+    value = 'first';
+    get label() {
+      return this.value.toUpperCase();
+    }
+  }
+  class VM extends ViewModelBase<Payload> {}
+  const payload = reactive(new Payload());
+  let model!: VM;
+  const result = mount(
+    defineComponent({
+      setup() {
+        model = useCreateViewModel(VM, payload);
+        return () => h('span', model.payload.label);
+      },
+    }),
+  );
+  try {
+    expect(model.payload).toBe(payload);
+    expect(result.el.textContent).toBe('FIRST');
+  } finally {
+    result.unmount();
+  }
 });

@@ -4,16 +4,15 @@ import type {
   ViewModelStore,
 } from 'mobx-view-model';
 import type { PropType, VNodeChild } from 'vue';
-import { defineComponent } from 'vue';
+import { defineComponent, provide } from 'vue';
 import { asCallableComponent } from './component-adapter.js';
-import { provideActiveViewModel } from './use-active-view-model.js';
-import { provideViewModelsStore } from './use-view-model-store.js';
+import { ActiveViewModelContext, ViewModelsContext } from './injection-keys.js';
 
 const StoreProvider = defineComponent({
   name: 'ViewModelsProvider',
   props: {
     children: {
-      type: null as unknown as PropType<VNodeChild | (() => VNodeChild)>,
+      type: null as unknown as PropType<VNodeChild>,
     },
     value: {
       type: Object as PropType<ViewModelStore>,
@@ -21,11 +20,8 @@ const StoreProvider = defineComponent({
     },
   },
   setup(props, { slots }) {
-    provideViewModelsStore(props.value);
-    return () =>
-      typeof props.children === 'function'
-        ? props.children()
-        : (props.children ?? slots.default?.());
+    provide(ViewModelsContext, props.value);
+    return () => props.children ?? slots.default?.();
   },
 });
 
@@ -33,7 +29,7 @@ const ModelProvider = defineComponent({
   name: 'ActiveViewModelProvider',
   props: {
     children: {
-      type: null as unknown as PropType<VNodeChild | (() => VNodeChild)>,
+      type: null as unknown as PropType<VNodeChild>,
     },
     value: {
       type: Object as PropType<AnyViewModel | AnyViewModelSimple>,
@@ -41,11 +37,8 @@ const ModelProvider = defineComponent({
     },
   },
   setup(props, { slots }) {
-    provideActiveViewModel(props.value);
-    return () =>
-      typeof props.children === 'function'
-        ? props.children()
-        : (props.children ?? slots.default?.());
+    provide(ActiveViewModelContext, props.value);
+    return () => props.children ?? slots.default?.();
   },
 });
 

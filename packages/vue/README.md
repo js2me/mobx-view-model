@@ -34,6 +34,8 @@ const Greeting = withPropsViewModel(GreetingVM, ({ model }) =>
 
 `withPropsViewModel` passes the component props to the model as its payload. For an explicit `payload` prop use `withViewModel(VM, render, config)`. Both wrappers track MobX reads and manage the model lifecycle.
 
-The Solid-style API also includes `useCreateViewModel`, typed `useViewModel(Component)` lookups, `.connect(anchor)`, providers and `OnlyViewModel`. Vue supports slots, refs, computed payloads, `vueHook` and `observer` for manually connected components.
+The public API follows `mobx-view-model-react`. Use `useCreateViewModel(VM, payload, config, props)` during setup, and `useViewModel()` to read the active model. A `ViewModelsProvider` enables typed component lookups, `.connect(anchor)` and shared models. `OnlyViewModel` renders a slot or a `children(model)` callback.
+
+The `reactHook` option runs during Vue setup. Set `forwardRef: true` to pass a ref through the wrapper. The package only needs Vue, MobX and the core runtime.
 
 See the [Vue integration guide](https://js2me.github.io/mobx-view-model/vue/integration) and [SSR setup](https://js2me.github.io/mobx-view-model/vue/ssr).

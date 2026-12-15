@@ -36,10 +36,13 @@ const trackRender = (reaction: Reaction | null, render: () => any) => {
   return result;
 };
 
-export const observer = <T extends Component>(component: T): T => {
+export const observer = <T extends Component>(
+  component: T,
+  forwardRef = false,
+): T => {
   const options: ComponentOptions =
     typeof component === 'function'
-      ? toStatefulComponent(component as FunctionalComponent)
+      ? toStatefulComponent(component as FunctionalComponent, forwardRef)
       : (component as ComponentOptions);
   const name = options.name ?? 'MobxObserver';
   return {

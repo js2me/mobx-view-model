@@ -7,24 +7,18 @@ import {
   type ViewModelSimple,
   viewModelsConfig,
 } from 'mobx-view-model';
-import { computed, unref, useId, watch } from 'vue';
+import { computed, inject, isReactive, useId, watch } from 'vue';
 import type { AnyObject, Class, IsPartial } from 'yummies/types';
+import { ActiveViewModelContext, ViewModelsContext } from './injection-keys.js';
 import {
   type ModelBinding,
   releaseModel,
   useModelLifecycle,
 } from './model-lifecycle.js';
 import { registerModelRevision } from './model-revision.js';
-import type {
-  UseCreateViewModelConfig,
-  ViewModelPayloadSource,
-} from './types.js';
-import { useActiveViewModel } from './use-active-view-model.js';
-import { useViewModelsStore } from './use-view-model-store.js';
+import type { UseCreateViewModelConfig } from './types.js';
 
 const EMPTY_OBJECT = Object.freeze({});
-const resolvePayload = (source: any) =>
-  typeof source === 'function' ? source() : unref(source);
 
 function createModel(
   config: ViewModelCreateConfig<any>,
@@ -73,7 +67,7 @@ function initializeModel(
   try {
     rollback = prepareAnchors(config, binding);
     const simple = isViewModelSimple(model);
-    const revision = simple ? registerModelRevision(model) : null;
+    const bumpRevision = simple ? registerModelRevision(model) : null;
     if (!reused) {
       if (store) {
         store.connect(
@@ -97,9 +91,9 @@ function initializeModel(
     if (simple) model.parentViewModel = config.parentViewModel;
     // Newly constructed full models already received their payload.
     if (simple || reused) model.setPayload?.(config.payload);
-    if (reused && revision) revision.value++;
+    if (reused) bumpRevision?.();
     useModelLifecycle(model, store, binding);
-    return revision;
+    return bumpRevision;
   } catch (error) {
     // Vue may never run unmount hooks for a failed setup.
     try {
@@ -122,12 +116,12 @@ export function useCreateViewModel<TViewModel extends AnyViewModel>(
   VM: Class<TViewModel>,
   ...args: IsPartial<TViewModel['payload']> extends true
     ? [
-        payload?: ViewModelPayloadSource<TViewModel['payload']>,
+        payload?: TViewModel['payload'],
         config?: UseCreateViewModelConfig<TViewModel>,
         _props?: any,
       ]
     : [
-        payload: ViewModelPayloadSource<TViewModel['payload']>,
+        payload: TViewModel['payload'],
         config?: UseCreateViewModelConfig<TViewModel>,
         _props?: any,
       ]
@@ -139,14 +133,8 @@ export function useCreateViewModel<
 >(
   VM: SimpleClass<TViewModelSimple>,
   ...args: IsPartial<TPayload> extends true
-    ? [
-        payload?: ViewModelPayloadSource<TPayload>,
-        config?: ViewModelCreateConfig<TViewModelSimple>,
-      ]
-    : [
-        payload: ViewModelPayloadSource<TPayload>,
-        config?: ViewModelCreateConfig<TViewModelSimple>,
-      ]
+    ? [payload?: TPayload, config?: ViewModelCreateConfig<TViewModelSimple>]
+    : [payload: TPayload, config?: ViewModelCreateConfig<TViewModelSimple>]
 ): TViewModelSimple;
 
 export function useCreateViewModel<TViewModelSimple>(
@@ -156,14 +144,33 @@ export function useCreateViewModel<TViewModelSimple>(
 /** Creates a model owned by the current Vue component. */
 export function useCreateViewModel(
   VM: Class<any>,
-  payload: ViewModelPayloadSource<any> = EMPTY_OBJECT,
+  payload: AnyObject = EMPTY_OBJECT,
   rawConfig?: UseCreateViewModelConfig<any>,
   props?: any,
 ) {
-  const store = useViewModelsStore();
-  const parentViewModel = useActiveViewModel();
+  // Vue setup runs once. Snapshot reactive props so setPayload sees each
+  // change, while ordinary payload objects keep their original identity.
+  return useModelWithPayload(
+    VM,
+    isReactive(payload) && Object.getPrototypeOf(payload) === Object.prototype
+      ? () => ({ ...payload })
+      : () => payload,
+    rawConfig,
+    props,
+  );
+}
+
+/** The two component wrappers own the reactive source of their payload. */
+export function useModelWithPayload(
+  VM: Class<any>,
+  readPayload: () => any,
+  rawConfig?: UseCreateViewModelConfig<any>,
+  props?: any,
+) {
+  const store = inject(ViewModelsContext, null);
+  const parentViewModel = inject(ActiveViewModelContext, null);
   const id = useId();
-  const resolvedPayload = computed(() => resolvePayload(payload));
+  const resolvedPayload = computed(readPayload);
   const initialPayload = resolvedPayload.value;
   const config: ViewModelCreateConfig<any> = {
     ...rawConfig,
@@ -181,10 +188,10 @@ export function useCreateViewModel(
   if (store) config.id = store.generateId(config);
   const existing = store?.get(config.id);
   const model = existing ?? createModel(config);
-  const revision = initializeModel(model, config, !!existing);
+  const bumpRevision = initializeModel(model, config, !!existing);
   watch(resolvedPayload, (next) => {
     model.setPayload?.(next);
-    if (revision) revision.value++;
+    bumpRevision?.();
   });
   return model;
 }

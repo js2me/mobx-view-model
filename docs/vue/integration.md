@@ -31,15 +31,15 @@ Render the component returned from `withViewModel`. Pass `payload` as a prop whe
 ```vue
 <script setup lang="ts">
 import { ViewModelBase } from 'mobx-view-model';
-import { viewModelProps, withViewModel } from 'mobx-view-model-vue';
-import { defineComponent, h } from 'vue';
+import { withViewModel } from 'mobx-view-model-vue';
+import { defineComponent, h, type PropType } from 'vue';
 
 class YourComponentVM extends ViewModelBase {}
 
 const YourComponent = withViewModel(
   YourComponentVM,
   defineComponent({
-    props: viewModelProps<YourComponentVM>(),
+    props: { model: { type: Object as PropType<YourComponentVM>, required: true } },
     setup(props) {
       return () => h('div', props.model.id);
     },
@@ -52,7 +52,7 @@ const YourComponent = withViewModel(
 </template>
 ```
 
-You can also pass a separate view component as the second argument; the wrapper will forward props (except `payload`) and inject `model`.
+You can also pass a separate view component as the second argument. The wrapper forwards the props except `payload` and injects `model`.
 
 ### Using [`useCreateViewModel()`](/vue/api/use-create-view-model)
 
@@ -73,7 +73,7 @@ const model = useCreateViewModel(YourComponentVM);
 </template>
 ```
 
-For observable state, wrap the component with [`observer()`](/vue/api/observer) or use [`withViewModel`](/vue/api/with-view-model), which observes the view automatically.
+For a view that reads MobX observables, use [`withViewModel`](/vue/api/with-view-model) or [`withPropsViewModel`](/vue/api/with-props-view-model). Both wrappers automatically track reads during rendering.
 
 ## 3. _[Optional]_ Use [ViewModelStore](/api/view-model-store/interface)
 
@@ -101,7 +101,7 @@ With a store in place, you can use [`useViewModel()`](/vue/api/use-view-model) w
 
 ::: tip [`isMounted`](/api/view-models/interface#ismounted-boolean) state
 
-As in Solid, [`mount()`](/api/view-models/interface#mount-void-promise-void) starts during setup. Synchronous full models are ready on the first render. `withViewModel` and `withPropsViewModel` show a fallback while a full model mounts asynchronously; `OnlyViewModel` hides its content. The `useCreateViewModel` composable itself returns immediately and does not gate rendering. Simple models render immediately.
+[`mount()`](/api/view-models/interface#mount-void-promise-void) starts during setup. Synchronous full models are ready on the first render. `withViewModel` and `withPropsViewModel` show a fallback while a full model mounts asynchronously. `OnlyViewModel` hides its content until the model is ready. The `useCreateViewModel` composable itself returns immediately and does not gate rendering. Simple models render immediately.
 
 :::
 
@@ -116,15 +116,17 @@ For models you own manually, call `await model.mount?.()` and choose cleanup acc
 
 :::
 
-## Shared API with Solid
+## Shared API with React
 
-The core calls match `mobx-view-model-solid`:
+The bindings follow the same calls as `mobx-view-model-react`.
 
 ```ts
 withViewModel(VM, render, config);
 withPropsViewModel(VM, render, config);
-useCreateViewModel(VM, () => payload, config, props);
+useCreateViewModel(VM, payload, config, props);
 useViewModel(ConnectedComponent);
 ```
 
-Vue uses Vue render functions (`h` or Vue JSX) and slots. `vueHook` corresponds to `solidHook`. The Solid-specific `enableObservableTracking` and `obs` exports come from `mobx-solid`; Vue uses `observer` instead, applied automatically by both HOCs.
+Use Vue components, render functions or JSX for the view. The option names `reactHook` and `forwardRef` match the React package. The hook runs in Vue setup and receives the live props, context, store and forwarded ref.
+
+For direct context access, pass `ViewModelsContext` or `ActiveViewModelContext` to Vue's `inject`. The [provider guide](/vue/api/view-models-provider) shows how to supply these values.

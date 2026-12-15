@@ -1,20 +1,18 @@
-import type { Ref } from 'vue';
-import { shallowRef } from 'vue';
+import type { AnyViewModel, AnyViewModelSimple } from 'mobx-view-model';
+import { shallowReactive } from 'vue';
 import { useRenderDependency } from './render-dependencies.js';
 
-// Plain simple models need a Vue signal when setPayload changes their fields.
-const revisions = new WeakMap<object, Ref<number>>();
-export const getModelRevision = (model: object) => {
-  let revision = revisions.get(model);
-  if (!revision) {
-    revision = shallowRef(0);
-    revisions.set(model, revision);
-  }
-  return revision;
-};
+type VmInstance = AnyViewModel | AnyViewModelSimple;
 
-export const registerModelRevision = (model: object) => {
-  const revision = getModelRevision(model);
-  useRenderDependency(() => revision.value);
-  return revision;
+// React exposes a numeric revision per plain model. Vue can track the same
+// WeakMap directly, including updates to a model shared by several views.
+export const viewModelPayloadVersions: WeakMap<VmInstance, number> =
+  shallowReactive(new WeakMap<VmInstance, number>());
+
+export const registerModelRevision = (model: VmInstance) => {
+  useRenderDependency(() => viewModelPayloadVersions.get(model));
+  return () => {
+    const current = viewModelPayloadVersions.get(model) ?? 0;
+    viewModelPayloadVersions.set(model, current + 1);
+  };
 };

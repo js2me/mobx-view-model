@@ -11,12 +11,12 @@ import {
 } from 'vue';
 import {
   ActiveViewModelProvider,
-  observer,
   useCreateViewModel,
   ViewModelsProvider,
   withPropsViewModel,
   withViewModel,
 } from './index.js';
+import { observer } from './observer.js';
 import { mount } from './test-utils.fixture.js';
 
 const flush = async () => {
@@ -47,7 +47,7 @@ it('initializes a simple model payload and parent before mounting', () => {
   const source = vi.fn(() => ({ count: 1 }));
   const Child = defineComponent({
     setup() {
-      model = useCreateViewModel(Simple, source);
+      model = useCreateViewModel(Simple, source());
       return () => null;
     },
   });

@@ -9,7 +9,7 @@ Provides a [ViewModelStore](/api/view-model-store/overview) instance to the Vue 
 ```ts
 type ViewModelsProviderProps = {
   value: ViewModelStore;
-  children?: VNodeChild | (() => VNodeChild);
+  children?: VNodeChild;
 };
 ```
 
@@ -32,14 +32,14 @@ const vmStore = new ViewModelStoreBase();
 
 ## `ActiveViewModelProvider`
 
-Explicitly provides the **active** view model for descendants. Useful when you want [`useViewModel()`](/vue/api/use-view-model) **without arguments** outside a `withViewModel` subtree (which already calls `provideActiveViewModel` internally).
+Provides the active model to descendants. This lets a child call [`useViewModel()`](/vue/api/use-view-model) without arguments outside a `withViewModel` subtree.
 
 ### Props
 
 ```ts
 type ActiveViewModelProviderProps = {
   value: AnyViewModel | AnyViewModelSimple;
-  children?: VNodeChild | (() => VNodeChild);
+  children?: VNodeChild;
 };
 ```
 
@@ -64,4 +64,16 @@ const model = useCreateViewModel(PageVM);
 
 Provider values are stable for the lifetime of their subtree. To switch the store or active model, change the provider's Vue `key` so descendants are recreated with the new context. Existing model lifecycle hooks remain tied to the store that created them.
 
-Both providers accept a default slot or a `children` prop. In a render function you can also call them directly, for example `ViewModelsProvider({ value: vmStore, children: () => h(Page) })`.
+Both providers accept a default slot or a `children` prop. In a render function you can also call them directly, for example `ViewModelsProvider({ value: vmStore, children: h(Page) })`.
+
+## Reading the contexts
+
+`ViewModelsContext` and `ActiveViewModelContext` are Vue injection keys. To read a context that may be absent, call `inject` inside setup.
+
+```ts
+import { inject } from 'vue';
+import { ActiveViewModelContext, ViewModelsContext } from 'mobx-view-model-vue';
+
+const store = inject(ViewModelsContext, null);
+const active = inject(ActiveViewModelContext, null);
+```

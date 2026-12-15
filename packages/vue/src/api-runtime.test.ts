@@ -35,14 +35,13 @@ it('supports direct calls to both connected views and providers across updates',
       setup: () => () =>
         ViewModelsProvider({
           value: store,
-          children: () =>
-            ActiveViewModelProvider({
-              value: parent,
-              children: () => [
-                Page({ payload: { count: count.value } }),
-                Direct({ count: count.value + 1 }),
-              ],
-            }),
+          children: ActiveViewModelProvider({
+            value: parent,
+            children: [
+              Page({ payload: { count: count.value } }),
+              Direct({ count: count.value + 1 }),
+            ],
+          }),
         }),
     }),
   );
@@ -225,12 +224,13 @@ it.each([false, true])(
   },
 );
 
-it('forwards a field named payload only in direct-props mode', async () => {
+it('reserves payload in the rendered view and keeps it in the direct model', async () => {
   class VM extends ViewModelBase<{ payload: string; label: string }> {}
   const input = ref({ payload: 'first', label: 'label' });
-  const Direct = withPropsViewModel(VM, ({ model, payload, label }) =>
-    h('span', `${label}/${payload}/${model.payload.payload}`),
-  );
+  const Direct = withPropsViewModel(VM, (props) => {
+    expect(Object.hasOwn(props, 'payload')).toBe(false);
+    return h('span', `${props.label}/${props.model.payload.payload}`);
+  });
   const Wrapped = withViewModel(VM, (props) =>
     h('span', Object.hasOwn(props, 'payload') ? 'leaked' : 'hidden'),
   );
@@ -243,10 +243,10 @@ it('forwards a field named payload only in direct-props mode', async () => {
     }),
   );
   try {
-    expect(result.el.textContent).toBe('label/first/firsthidden');
+    expect(result.el.textContent).toBe('label/firsthidden');
     input.value = { payload: 'second', label: 'next' };
     await nextTick();
-    expect(result.el.textContent).toBe('next/second/secondhidden');
+    expect(result.el.textContent).toBe('next/secondhidden');
   } finally {
     result.unmount();
   }

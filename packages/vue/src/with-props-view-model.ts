@@ -7,9 +7,10 @@ import type {
 import type { Component, VNode } from 'vue';
 import type { AnyObject, Class, EmptyObject } from 'yummies/types';
 import { allPropsAsPayload } from './component-adapter.js';
-import type { VRenderFn } from './types.js';
+import type { View } from './types.js';
 import {
   type AllViewModelPropsKeys,
+  type ComponentRefProps,
   type ViewModelHocConfig,
   type ViewModelPropsChargedProps,
   type ViewModelSimpleHocConfig,
@@ -31,25 +32,34 @@ type ExtractVMPayload<VM> = InferPropsViewModelPayload<VM>;
 export type PropsVMComponentProps<
   TViewModel,
   TComponentOriginProps extends AnyObject = ExtractVMPayload<TViewModel>,
+  TForwardedRef = unknown,
 > = ExtractVMPayload<TViewModel> &
   Omit<
     TComponentOriginProps,
     AllViewModelPropsKeys | keyof ExtractVMPayload<TViewModel>
-  >;
+  > &
+  ComponentRefProps<TComponentOriginProps, TForwardedRef>;
 
 export interface PropsVMComponent<
   TViewModel,
   TComponentOriginProps extends AnyObject = ExtractVMPayload<TViewModel>,
+  TForwardedRef = unknown,
 > extends ViewModelComponentRef<
     TViewModel extends AnyViewModel | AnyViewModelSimple
       ? TViewModel
       : AnyViewModel | AnyViewModelSimple
   > {
-  (props: PropsVMComponentProps<TViewModel, TComponentOriginProps>): VNode;
+  (
+    props: PropsVMComponentProps<
+      TViewModel,
+      TComponentOriginProps,
+      TForwardedRef
+    >,
+  ): VNode;
 
   connect(
     anchor: Component,
-  ): PropsVMComponent<TViewModel, TComponentOriginProps>;
+  ): PropsVMComponent<TViewModel, TComponentOriginProps, TForwardedRef>;
 }
 
 export type PropsViewModelHocConfig<VM extends AnyViewModel> = Omit<
@@ -69,39 +79,22 @@ export function withPropsViewModel<
   TViewModel,
   TComponentOriginProps extends
     AnyObject = InferPropsViewModelPayload<TViewModel>,
+  TForwardedRef = unknown,
 >(
   model: Class<TViewModel>,
-  renderFn: VRenderFn<
-    ViewModelPropsChargedProps<TComponentOriginProps, TViewModel>
+  renderFn: View<
+    ViewModelPropsChargedProps<TComponentOriginProps, TViewModel, TForwardedRef>
   >,
   config?: TViewModel extends AnyViewModel
     ? PropsViewModelHocConfig<TViewModel>
     : PropsViewModelSimpleHocConfig<TViewModel>,
-): PropsVMComponent<TViewModel, TComponentOriginProps>;
-export function withPropsViewModel<
-  TViewModel,
-  TComponentOriginProps extends
-    AnyObject = InferPropsViewModelPayload<TViewModel>,
->(
-  model: Class<TViewModel>,
-  renderFn: Component,
-  config?: TViewModel extends AnyViewModel
-    ? PropsViewModelHocConfig<TViewModel>
-    : PropsViewModelSimpleHocConfig<TViewModel>,
-): PropsVMComponent<TViewModel, TComponentOriginProps>;
-export function withPropsViewModel<
-  TViewModel,
-  TComponentOriginProps extends
-    AnyObject = InferPropsViewModelPayload<TViewModel>,
->(
-  model: Class<TViewModel>,
-  renderFn: Component,
-  config?: TViewModel extends AnyViewModel
-    ? PropsViewModelHocConfig<TViewModel>
-    : PropsViewModelSimpleHocConfig<TViewModel>,
-): PropsVMComponent<TViewModel, TComponentOriginProps> {
+): PropsVMComponent<TViewModel, TComponentOriginProps, TForwardedRef> {
   return withViewModel(model, renderFn, {
     ...config,
     getPayload: allPropsAsPayload,
-  }) as unknown as PropsVMComponent<TViewModel, TComponentOriginProps>;
+  }) as unknown as PropsVMComponent<
+    TViewModel,
+    TComponentOriginProps,
+    TForwardedRef
+  >;
 }

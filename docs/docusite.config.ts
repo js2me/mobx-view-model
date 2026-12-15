@@ -283,7 +283,6 @@ export default defineConfig({
         items: [
           { text: 'Integration', link: '/vue/integration' },
           { text: 'SSR', link: '/vue/ssr' },
-          { text: 'observer', link: '/vue/api/observer' },
           { text: 'withViewModel', link: '/vue/api/with-view-model' },
           { text: 'withPropsViewModel', link: '/vue/api/with-props-view-model' },
           { text: 'ViewModelsProvider', link: '/vue/api/view-models-provider' },

@@ -5,7 +5,7 @@ import type { Class, IsPartial } from 'yummies/types';
 import { observer } from './observer.js';
 import { useRenderAllowed } from './render-state.js';
 import type { UseCreateViewModelConfig } from './types.js';
-import { useCreateViewModel } from './use-create-view-model.js';
+import { useModelWithPayload } from './use-create-view-model.js';
 
 export type OnlyViewModelProps<TViewModel extends AnyViewModel> = {
   model: Class<TViewModel>;
@@ -46,7 +46,7 @@ const OnlyViewModelImpl = observer(
       },
     },
     setup(props, { slots }) {
-      const vm = useCreateViewModel(
+      const vm = useModelWithPayload(
         props.model,
         () => props.payload,
         props.config,

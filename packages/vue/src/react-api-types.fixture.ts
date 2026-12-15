@@ -1,10 +1,14 @@
 import { ViewModelBase } from 'mobx-view-model';
-import { h } from 'vue';
+import { expectTypeOf } from 'vitest';
+import { h, ref } from 'vue';
 import {
   OnlyViewModel,
   type PropsVMComponentProps,
+  type RForwardedRef,
+  type RLegacyRef,
   useCreateViewModel,
   useViewModel,
+  type ViewModelProps,
   type ViewModelPropsChargedProps,
   type VMComponentProps,
   withPropsViewModel,
@@ -21,8 +25,12 @@ class SimpleVM {
 // This fixture is compiled by ts:check; it is never rendered.
 export function checkTypes() {
   useCreateViewModel(VM, { label: 'label', count: 1 });
-  useCreateViewModel(SimpleVM, () => ({ label: 'label', count: 1 }));
+  useCreateViewModel(SimpleVM, { label: 'label', count: 1 });
   useCreateViewModel(class EmptyVM {});
+  // @ts-expect-error useCreateViewModel accepts the payload itself
+  useCreateViewModel(VM, () => ({ label: 'test', count: 1 }));
+  // @ts-expect-error Vue refs are not an additional payload overload
+  useCreateViewModel(VM, ref({ label: 'test', count: 1 }));
   // @ts-expect-error the zero-argument simple overload must not match a full model
   useCreateViewModel(VM);
   // @ts-expect-error full payloads must match the selected class
@@ -83,4 +91,35 @@ export function checkOnlyViewModelTypes() {
   OnlyViewModel({ model: VM, payload: { label: 'one', count: 'invalid' } });
   class OptionalVM extends ViewModelBase<{ label?: string }> {}
   OnlyViewModel({ model: OptionalVM });
+}
+
+export function checkRefTypes() {
+  type Props = ViewModelProps<VM, HTMLInputElement>;
+  const Field = withPropsViewModel(
+    VM,
+    ({ ref, model }: Props) => {
+      expectTypeOf(ref).toEqualTypeOf<
+        RForwardedRef<HTMLInputElement> | undefined
+      >();
+      return h('input', { ref, value: model.payload.label });
+    },
+    { forwardRef: true },
+  );
+  type FieldProps = Parameters<typeof Field>[0];
+  expectTypeOf<FieldProps['ref']>().toEqualTypeOf<
+    RLegacyRef<HTMLInputElement> | undefined
+  >();
+  const Page = withViewModel<VM, { title: string }, HTMLInputElement>(
+    VM,
+    ({ ref, title }) => h('input', { ref, title }),
+    { forwardRef: true },
+  );
+  const input = ref<HTMLInputElement | null>(null);
+  const payload = { label: 'abc', count: 1 };
+  Field({ ...payload, ref: input });
+  Page({ payload, title: 'title', ref: input });
+  // @ts-expect-error The ref target must agree with the wrapped view
+  Page({ payload, title: 'title', ref: ref<HTMLDivElement | null>(null) });
+  // @ts-expect-error A Vue-only hook is outside the React API
+  withViewModel(VM, () => null, { vueHook: () => {} });
 }

@@ -7,35 +7,79 @@ import type {
   ViewModelStore,
 } from 'mobx-view-model';
 import { isViewModelSimple, viewModelsConfig } from 'mobx-view-model';
-import type { Component, PropType, VNode } from 'vue';
-import { defineComponent, getCurrentInstance, h } from 'vue';
+import type { Component, PropType, VNode, VNodeRef } from 'vue';
+import { defineComponent, getCurrentInstance, h, inject, provide } from 'vue';
 import type {
   AnyObject,
   Class,
+  Defined,
   EmptyObject,
+  HasKey,
+  IsAny,
   IsPartial,
+  IsUnknown,
   Maybe,
 } from 'yummies/types';
 import {
-  allPropsAsPayload,
   asCallableComponent,
+  takeForwardedRef,
   useComponentProps,
 } from './component-adapter.js';
-import { getModelRevision } from './model-revision.js';
+import { ActiveViewModelContext, ViewModelsContext } from './injection-keys.js';
+import { viewModelPayloadVersions } from './model-revision.js';
 import { observer } from './observer.js';
 import { provideRenderDependency } from './render-dependencies.js';
 import { useRenderAllowed } from './render-state.js';
-import type { UseCreateViewModelConfig, VRenderFn } from './types.js';
-import { provideActiveViewModel } from './use-active-view-model.js';
-import { useCreateViewModel } from './use-create-view-model.js';
-import { useViewModelsStore } from './use-view-model-store.js';
+import type {
+  RComponentClass,
+  RForwardedRef,
+  RLegacyRef,
+  RRenderFn,
+  UseCreateViewModelConfig,
+  View,
+} from './types.js';
+import { useModelWithPayload } from './use-create-view-model.js';
 
-export type ViewModelProps<VM> = { model: VM };
+export type FixedComponentType<P extends AnyObject = {}> =
+  | RRenderFn<P>
+  | RComponentClass<P>;
+
+export type ExtractReactRef<T> = Defined<T> extends RForwardedRef<infer R>
+  ? R
+  : Defined<T> extends RLegacyRef<infer R>
+    ? R
+    : T;
+
+export type ViewModelProps<
+  VM,
+  TForwardedRef = unknown,
+> = IsAny<TForwardedRef> extends true
+  ? { model: VM; ref?: RForwardedRef<TForwardedRef> }
+  : IsUnknown<TForwardedRef> extends true
+    ? { model: VM }
+    : { model: VM; ref?: RForwardedRef<TForwardedRef> };
 
 export type ViewModelPropsChargedProps<
   TComponentOriginProps extends AnyObject,
   TViewModel,
-> = TComponentOriginProps & ViewModelProps<TViewModel>;
+  TForwardedRef = unknown,
+> = HasKey<TComponentOriginProps, 'ref'> extends true
+  ? Omit<TComponentOriginProps, 'ref'> &
+      ViewModelProps<TViewModel, ExtractReactRef<TComponentOriginProps['ref']>>
+  : TComponentOriginProps &
+      ViewModelProps<
+        TViewModel,
+        IsUnknown<TForwardedRef> extends true ? any : TForwardedRef
+      >;
+
+export type ComponentRefProps<Props extends AnyObject, TForwardedRef> = HasKey<
+  Props,
+  'ref'
+> extends true
+  ? { ref?: RLegacyRef<ExtractReactRef<Props['ref']>> }
+  : IsUnknown<TForwardedRef> extends true
+    ? {}
+    : { ref?: RLegacyRef<TForwardedRef> };
 
 type VMInputPayloadPropObj<VM> = VM extends ViewModel<infer TPayload, any>
   ? TPayload extends EmptyObject
@@ -59,10 +103,11 @@ type VMInputPayloadPropObj<VM> = VM extends ViewModel<infer TPayload, any>
           }
     : {};
 
-export type WithViewModelVueHook = (
+export type WithViewModelReactHook = (
   allProps: AnyObject,
   ctx: AnyObject,
   viewModels: Maybe<ViewModelStore>,
+  ref?: any,
 ) => void;
 
 export interface ViewModelHocConfig<VM extends AnyViewModel>
@@ -75,7 +120,8 @@ export interface ViewModelHocConfig<VM extends AnyViewModel>
   /**
    * Extra Vue setup in the resulting component
    */
-  vueHook?: WithViewModelVueHook;
+  reactHook?: WithViewModelReactHook;
+  forwardRef?: boolean;
 
   /**
    * Function that should return the payload for the VM.
@@ -92,106 +138,65 @@ export interface ViewModelHocConfig<VM extends AnyViewModel>
 
 export interface ViewModelSimpleHocConfig<_VM> {
   fallback?: Component;
-  vueHook?: WithViewModelVueHook;
+  reactHook?: WithViewModelReactHook;
+  forwardRef?: boolean;
   getPayload?: (allProps: any) => any;
   anchors?: Component<any>[];
 }
 
-export type AllViewModelPropsKeys = keyof Required<ViewModelProps<any>>;
+export type AllViewModelPropsKeys = keyof Required<ViewModelProps<any, any>>;
 
 export type VMComponentProps<
   TViewModel,
   TComponentOriginProps extends AnyObject = AnyObject,
+  TForwardedRef = unknown,
 > = Omit<TComponentOriginProps, AllViewModelPropsKeys> &
-  VMInputPayloadPropObj<TViewModel>;
+  VMInputPayloadPropObj<TViewModel> &
+  ComponentRefProps<TComponentOriginProps, TForwardedRef>;
 
 export interface VMComponent<
   TViewModel,
   TComponentOriginProps extends AnyObject = AnyObject,
+  TForwardedRef = unknown,
 > extends ViewModelComponentRef<
     TViewModel extends AnyViewModel | AnyViewModelSimple
       ? TViewModel
       : AnyViewModel | AnyViewModelSimple
   > {
-  (props: VMComponentProps<TViewModel, TComponentOriginProps>): VNode;
+  (
+    props: VMComponentProps<TViewModel, TComponentOriginProps, TForwardedRef>,
+  ): VNode;
 
   /**
    * Registers an anchor component for the same VM instance.
    */
   connect(
     anchor: Component<any>,
-  ): VMComponent<TViewModel, TComponentOriginProps>;
+  ): VMComponent<TViewModel, TComponentOriginProps, TForwardedRef>;
 }
 
-/**
- * Runtime props for a view component that receives `model` from {@link withViewModel}.
- * Use this so `setup(props)` infers `props.model` as `VM` without casting.
- *
- * @example
- * ```ts
- * defineComponent({
- *   props: viewModelProps<YourVM>(),
- *   setup(props) {
- *     return () => h('div', props.model.id);
- *   },
- * });
- * ```
- */
-export function viewModelProps<
-  VM extends AnyViewModel | AnyViewModelSimple,
->(): {
-  model: {
-    type: PropType<VM>;
-    required: true;
-  };
-} {
-  return {
-    model: {
-      type: Object as PropType<VM>,
-      required: true,
-    },
-  };
-}
-
-/** Connects a render function to a model, using the same call shape as Solid. */
 export function withViewModel<
   TViewModel extends AnyViewModel,
   TComponentOriginProps extends AnyObject = AnyObject,
+  TForwardedRef = unknown,
 >(
   VM: Class<TViewModel>,
-  renderFn: VRenderFn<
-    ViewModelPropsChargedProps<TComponentOriginProps, TViewModel>
+  renderFn: View<
+    ViewModelPropsChargedProps<TComponentOriginProps, TViewModel, TForwardedRef>
   >,
   config?: ViewModelHocConfig<TViewModel>,
-): VMComponent<TViewModel, TComponentOriginProps>;
+): VMComponent<TViewModel, TComponentOriginProps, TForwardedRef>;
 export function withViewModel<
   TViewModel,
   TComponentOriginProps extends AnyObject = ViewModelProps<TViewModel>,
+  TForwardedRef = unknown,
 >(
   VM: Class<TViewModel>,
-  renderFn: VRenderFn<
-    ViewModelPropsChargedProps<TComponentOriginProps, TViewModel>
+  renderFn: View<
+    ViewModelPropsChargedProps<TComponentOriginProps, TViewModel, TForwardedRef>
   >,
   config?: ViewModelSimpleHocConfig<TViewModel>,
-): VMComponent<TViewModel, TComponentOriginProps>;
-/** Also accepts native Vue components and compiled SFCs. */
-export function withViewModel<
-  TViewModel extends AnyViewModel,
-  TComponentOriginProps extends AnyObject = AnyObject,
->(
-  VM: Class<TViewModel>,
-  component: Component,
-  config?: ViewModelHocConfig<TViewModel>,
-): VMComponent<TViewModel, TComponentOriginProps>;
-export function withViewModel<
-  TViewModel,
-  TComponentOriginProps extends AnyObject = AnyObject,
->(
-  VM: Class<TViewModel>,
-  component: Component,
-  config?: ViewModelSimpleHocConfig<TViewModel>,
-): VMComponent<TViewModel, TComponentOriginProps>;
-
+): VMComponent<TViewModel, TComponentOriginProps, TForwardedRef>;
 export function withViewModel(
   VM: Class<any>,
   rawView: Component = () => null,
@@ -206,57 +211,67 @@ export function withViewModel(
     viewModelsConfig.fallbackComponent;
   const processRender =
     config.vmConfig?.processRender ?? viewModelsConfig.processRender;
-  const SourceView = observer(rawView);
+  const SourceView = observer(rawView, config.forwardRef);
   // processRender calls this inside the processed view's render context.
   // That context carries Vue slots, including scoped slots.
   const renderFn = (props: AnyObject) =>
     h(SourceView, props, getCurrentInstance()?.slots);
   const processed = processRender?.(
-    renderFn as VRenderFn<AnyObject>,
+    renderFn as RRenderFn<AnyObject>,
     VM,
     config,
   );
-  const View = processed ? observer(processed as Component) : SourceView;
+  const View = processed
+    ? observer(processed as Component, config.forwardRef)
+    : SourceView;
 
   const RawComponent = defineComponent({
     name: `ConnectedViewModel(${VM.name})`,
     inheritAttrs: false,
     props: {
+      forwardedRef: { type: null as unknown as PropType<VNodeRef> },
       inputs: { type: Object as PropType<AnyObject>, required: true },
     },
     setup(props, ctx) {
       const allProps = useComponentProps(() => props.inputs);
-      const model = useCreateViewModel(
+      const model = useModelWithPayload(
         VM,
         () => getPayload(allProps),
         config,
         allProps,
       ) as AnyViewModel | AnyViewModelSimple;
-      provideActiveViewModel(model);
+      provide(ActiveViewModelContext, model);
       if (isViewModelSimple(model)) {
-        const revision = getModelRevision(model);
-        provideRenderDependency(() => revision.value);
+        provideRenderDependency(() => viewModelPayloadVersions.get(model));
       }
-      const store = useViewModelsStore();
-      (config.vueHook ?? viewModelsConfig.reactHook)?.(
+      const store = inject(ViewModelsContext, null);
+      (config.reactHook ?? viewModelsConfig.reactHook)?.(
         allProps,
         config.ctx ?? {},
         store,
+        props.forwardedRef,
       );
       const isRenderAllowed = useRenderAllowed(model);
       return () => {
         if (!isRenderAllowed())
           return Fallback ? h(Fallback as Component) : null;
         const viewProps: AnyObject = { ...allProps, model };
-        if (getPayload !== allPropsAsPayload) delete viewProps.payload;
+        delete viewProps.payload;
+        if (config.forwardRef) viewProps.ref = props.forwardedRef;
         return h(View, viewProps, ctx.slots);
       };
     },
   });
   const Connected = Object.assign(
-    asCallableComponent<AnyObject>(observer(RawComponent), (inputs) => ({
-      inputs,
-    })),
+    asCallableComponent<AnyObject>(
+      observer(RawComponent),
+      (inputs, rendered) => {
+        if (!config.forwardRef) return { inputs };
+        const forwardedRef = rendered ? takeForwardedRef() : inputs.ref;
+        delete inputs.ref;
+        return { inputs, forwardedRef };
+      },
+    ),
     {
       connect(anchor: Component): VMComponent<any> {
         if (!config.anchors.includes(anchor)) config.anchors.push(anchor);

@@ -5,17 +5,21 @@ import {
   viewModelsConfig,
 } from 'mobx-view-model';
 import { describe, expect, it } from 'vitest';
-import { createSSRApp, defineComponent, h, nextTick, ref } from 'vue';
+import {
+  createSSRApp,
+  defineComponent,
+  h,
+  inject,
+  nextTick,
+  provide,
+  ref,
+} from 'vue';
+import { ActiveViewModelContext, ViewModelsContext } from './index.js';
 import { observer } from './observer.js';
 import { OnlyViewModel } from './only-view-model.js';
 import { ViewModelsProvider } from './providers.js';
 import { mount } from './test-utils.fixture.js';
-import {
-  provideActiveViewModel,
-  useActiveViewModel,
-} from './use-active-view-model.js';
 import { useViewModel } from './use-view-model.js';
-import { useViewModelsStore } from './use-view-model-store.js';
 import { withPropsViewModel } from './with-props-view-model.js';
 import { withViewModel } from './with-view-model.js';
 
@@ -170,20 +174,20 @@ describe('review regressions', () => {
     let store: unknown = 'unset';
     const Child = defineComponent({
       setup() {
-        active = useActiveViewModel();
-        store = useViewModelsStore();
+        active = inject(ActiveViewModelContext, null);
+        store = inject(ViewModelsContext, null);
         return () => null;
       },
     });
     const Boundary = defineComponent({
       setup() {
-        provideActiveViewModel(null);
+        provide(ActiveViewModelContext, null);
         return () => h(Child);
       },
     });
     const Root = defineComponent({
       setup() {
-        provideActiveViewModel({});
+        provide(ActiveViewModelContext, {});
         return () => h(Boundary);
       },
     });
