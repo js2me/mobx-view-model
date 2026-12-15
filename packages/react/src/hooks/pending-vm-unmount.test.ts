@@ -103,3 +103,22 @@ test('only the last committed owner unmounts a VM and preserves its replacement'
   expect(vm.unmount).toHaveBeenCalledTimes(1);
   expect(store.get('shared')).toBe(replacement);
 });
+
+test('releases remaining keys if the last acquired store key was replaced', () => {
+  const store = new ViewModelStoreBase();
+  const vm = new SimpleVM();
+  for (const id of ['first', 'second']) {
+    store.connect(vm, { id, VM: SimpleVM, payload: {} });
+    acquireVm(vm, store, undefined, id);
+  }
+  class Replacement { id = 'second'; }
+  const replacement = new Replacement();
+  store.connect(replacement, { id: 'second', VM: Replacement, payload: {} });
+  releaseVm(vm);
+  expect(store.get('first')).toBe(vm);
+  releaseVm(vm);
+  expect(vm.unmount).toHaveBeenCalledTimes(1);
+  expect(store.get('first')).toBeNull();
+  expect(store.get(SimpleVM)).toBeNull();
+  expect(store.get(Replacement)).toBe(replacement);
+});

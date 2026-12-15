@@ -16,10 +16,13 @@ export function releaseVm(vm: VmInstance): void {
   if (!ownership || --ownership.count > 0) return;
   owners.delete(vm);
   const { store, id } = ownership;
-  // The store may already have replaced this ID with a different instance.
+  // A replacement can claim one of several keys held by a shared factory VM.
   runInAction(() => {
-    if (store && (id == null || store.get(id) === vm)) store.unmount(vm);
-    else vm.unmount?.();
+    if (store && (id == null || store.get(id) === vm || store.getAll(vm.constructor).includes(vm))) {
+      store.unmount(vm);
+    } else {
+      vm.unmount?.();
+    }
   });
 }
 

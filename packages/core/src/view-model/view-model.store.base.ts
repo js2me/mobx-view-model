@@ -32,9 +32,9 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
     Class<VMBase> | Class<AnyViewModelSimple>,
     string[]
   >;
-  // Simple VMs can supply their own ID. Only allocate this index when the
-  // registration key differs, leaving the instance's public ID intact.
-  private registrationIds?: WeakMap<object, string>;
+  // Most instances only use their public ID. A factory can also return the
+  // same instance for several store keys, without changing its public ID.
+  private extraIds?: WeakMap<object, Set<string>>;
   public vmConfig: ViewModelsConfig;
   public resource: ViewModelStoreConfig['resource'];
 
@@ -62,10 +62,18 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
     config: ViewModelCreateConfig<any>,
   ): void {
     this.link(config.VM, ...(config.anchors ?? []));
+    const previous = untracked(() => this.viewModels.get(config.id));
+    if (previous && previous !== instance) {
+      this.extraIds?.get(previous)?.delete(config.id);
+      if (previous.constructor !== instance.constructor) {
+        this.dettachVMConstructor(previous, config.id);
+      }
+    }
     if (instance.id !== config.id) {
-      (this.registrationIds ??= new WeakMap()).set(instance, config.id);
-    } else {
-      this.registrationIds?.delete(instance);
+      const extraIds = this.extraIds ??= new WeakMap<object, Set<string>>();
+      const ids = extraIds.get(instance);
+      if (ids) ids.add(config.id);
+      else extraIds.set(instance, new Set([config.id]));
     }
     this.viewModels.set(config.id, instance);
     this.attachVMConstructor(instance, config.id);
@@ -101,13 +109,24 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
   }
 
   unmount(instance: VMBase | AnyViewModelSimple) {
-    const id = this.registrationIds?.get(instance) ?? instance.id;
-    instance.unmount?.();
-    this.registrationIds?.delete(instance);
-    if (id != null && this.viewModels.get(id) === instance) {
-      this.dettachVMConstructor(instance, id);
-      this.viewModels.delete(id);
+    const id = instance.id;
+    try {
+      instance.unmount?.();
+    } finally {
+      if (id != null) this.removeRegistration(instance, id);
+      const ids = this.extraIds?.get(instance);
+      if (ids) {
+        this.extraIds?.delete(instance);
+        for (const key of ids) this.removeRegistration(instance, key);
+      }
     }
+  }
+
+  private removeRegistration(instance: VMBase | AnyViewModelSimple, id: string) {
+    // Cleanup can synchronously register another instance under the same key.
+    if (this.viewModels.get(id) !== instance) return;
+    this.dettachVMConstructor(instance, id);
+    this.viewModels.delete(id);
   }
 
   /**
@@ -287,7 +306,7 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
   }
 
   clean(): void {
-    this.registrationIds = undefined;
+    this.extraIds = undefined;
     this.viewModels.clear();
     this.linkedAnchorVMClasses.clear();
     this.viewModelIdsByClasses.clear();
