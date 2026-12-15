@@ -1,11 +1,3 @@
-import { _getGlobalState, configure } from 'mobx';
-
-// The standalone inspector can be injected into an app on a different
-// major version of MobX. Isolate only our incompatible bundled runtime.
-const hostGlobals = Reflect.get(globalThis, '__mobxGlobals');
-if (hostGlobals && hostGlobals !== _getGlobalState())
-  configure({ isolateGlobalState: true });
-
 export {
   type DevtoolsSource,
   registerDevtoolsSource,

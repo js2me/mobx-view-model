@@ -88,7 +88,9 @@ const createBundle = async ({
         },
       },
       rollupOptions: {
-        external: [],
+        // Use the application's MobX even if it imports the inspector first.
+        // The Chrome extension bundles its own copy in page.js.
+        external: buildEnvs.version === 'inspector' ? ['mobx'] : [],
       },
       terserOptions: {
         format: {

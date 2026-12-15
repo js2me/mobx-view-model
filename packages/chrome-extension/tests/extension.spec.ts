@@ -186,16 +186,29 @@ test('inspects a Vite registry with MobX 7 and a strict script policy', async ({
   await app.goto(`${url}plugin.html`);
   const output = app.locator('output');
   await expect(output).toHaveText('60');
-  const { panel, value, submit } = await openPanel(
+  const { panel, value, submit, action, exists } = await openPanel(
     await context.newCDPSession(app),
   );
   await expect.poll(() => value('price')).toBe('20');
   expect(await panel('document.querySelectorAll(".store").length')).toBe(1);
+  await action('price', 'Watch property changes');
+  await expect
+    .poll(() => exists('[data-label="watch history (1)"]'))
+    .toBe(true);
   await submit('price', '15');
   await expect(output).toHaveText('45');
   await submit('adjust', '5', true);
   await expect(output).toHaveText('60');
+  await expect.poll(() => value('price')).toBe('20');
+  await expect
+    .poll(() => exists('[data-label="watch history (3)"]'))
+    .toBe(true);
   await expect.poll(() => value('total')).toBe('60');
+  for (const total of ['70', '80']) {
+    await submit('total', total);
+    await expect(output).toHaveText(total);
+    await expect.poll(() => value('total')).toBe(total);
+  }
   expect(
     await app.evaluate(() => Symbol.for('@view-model@') in globalThis),
   ).toBe(false);

@@ -114,7 +114,8 @@ function canTrackNatively(HostAtom: HostAtomConstructor) {
   const reaction = new Reaction('DevTools tracking probe', () => {});
   try {
     reaction.track(() => probe.reportObserved());
-    const tracked = probe.observers_.size > 0;
+    // Newer MobX 7 builds allocate the set only on the first subscription.
+    const tracked = !!probe.observers_?.size;
     nativeTracking.set(HostAtom, tracked);
     return tracked;
   } finally {
@@ -249,7 +250,7 @@ type ComputedAtom = MobxAtom & {
 };
 
 type OverrideSignal = {
-  observers_: Set<ComputedAtom>;
+  observers_: Set<ComputedAtom> | null;
   reportObserved(): boolean;
   reportChanged(): void;
 };
@@ -311,6 +312,7 @@ export function overrideComputedValue(
     overrides.set(atom, override);
     // Bootstrap the first notification on the new signal. Subsequent reads
     // let MobX maintain this dependency through suspension and re-observation.
+    signal.observers_ ??= new Set();
     signal.observers_.add(atom);
     signal.reportChanged();
   });

@@ -1,4 +1,5 @@
 import {
+  _getGlobalState,
   action,
   autorun,
   computed,
@@ -111,9 +112,16 @@ document.getElementById('popup')!.onclick = async () => {
   document.getElementById('destroy')!.onclick = () => popup.destroy();
 };
 document.getElementById('extras')!.onclick = async () => {
+  const runtime = _getGlobalState();
+  const instances = Reflect.get(globalThis, '__mobxInstanceCount');
   const { registerDevtoolsSource } = await import(
     'mobx-view-model-devtools/inspector'
   );
+  if (
+    runtime !== _getGlobalState() ||
+    instances !== Reflect.get(globalThis, '__mobxInstanceCount')
+  )
+    throw new Error('Importing the inspector changed the app’s MobX runtime');
   const extras = observable({ note: 'initial' });
   const dispose = registerDevtoolsSource({ name: 'Cart', store, extras });
   const stop = autorun(() => {

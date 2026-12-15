@@ -15,7 +15,7 @@
     "@types/react": "^18.3.23",
     "@types/react-dom": "^18.3.7",
     "mobx": "^6.15.0 || ^7.0.0",
-    "mobx-v7": "npm:mobx@7.0.0",
+    "mobx-v7": "npm:mobx@7.1.8",
     "mobx-view-model": "workspace:*",
     "mobx-view-model-devtools": "workspace:*",
     "react": "^18.3.1",

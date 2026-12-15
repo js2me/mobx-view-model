@@ -294,8 +294,8 @@ importers:
         specifier: ^6.15.0 || ^7.0.0
         version: 6.16.1
       mobx-v7:
-        specifier: npm:mobx@7.0.0
-        version: mobx@7.0.0
+        specifier: npm:mobx@7.1.8
+        version: mobx@7.1.8
       mobx-view-model:
         specifier: workspace:*
         version: link:../core/dist
@@ -5260,6 +5260,9 @@ packages:
 
   mobx@7.0.0:
     resolution: {integrity: sha512-J+hR/wq6RdBnB4QXQRqGrWL9vOOLKaYhXh0ooxLAW4AE72av10Y5+xiaxohUYmPZiUswfpxMjQooYqpWkv+Fxg==}
+
+  mobx@7.1.8:
+    resolution: {integrity: sha512-jKBLu8+6ok7eNuN4mmUT29VsSUnAsK+vNPzXF8uJ1qmlaiUGTgHo2CFGfRoNUsDhq5ctKVZhV0R3S7elrEDZww==}
 
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
@@ -11412,6 +11415,8 @@ snapshots:
   mobx@6.16.1: {}
 
   mobx@7.0.0: {}
+
+  mobx@7.1.8: {}
 
   mri@1.2.0: {}
 

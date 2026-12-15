@@ -22,6 +22,9 @@ await copyFile('../../assets/logo.png', 'dist/icon.png');
 // Keep it self-contained so the page needs no script tag or network access.
 await build({
   publicDir: false,
+  // Library mode leaves MobX's environment checks for its consumer. The
+  // injected script runs directly in Chrome, where there is no Node process.
+  define: { 'process.env.NODE_ENV': '"production"' },
   build: {
     target: 'es2022',
     emptyOutDir: false,

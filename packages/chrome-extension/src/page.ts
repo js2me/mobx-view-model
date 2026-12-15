@@ -1,5 +1,12 @@
+import { _getGlobalState, configure } from 'mobx';
 import { DevtoolsSession } from 'mobx-view-model-devtools/inspector';
 import { bridgeKey, type Client, type PageSession } from './bridge';
+
+// Only the injected script owns a separate MobX bundle. An app importing
+// the inspector directly keeps its own runtime and configuration.
+const hostGlobals = Reflect.get(globalThis, '__mobxGlobals');
+if (hostGlobals && hostGlobals !== _getGlobalState())
+  configure({ isolateGlobalState: true });
 
 function createSession(): PageSession {
   let inspector: DevtoolsSession | undefined;
