@@ -196,6 +196,18 @@ export interface VMComponent<
 const ReactMemoSymbol = Symbol.for('react.memo');
 const alwaysReady = { subscribe: subscribeNoop, getSnapshot: readySnapshot };
 
+function createReadiness(model: AnyViewModel | AnyViewModelSimple) {
+  if (!isViewModel(model)) return alwaysReady;
+  // Suspense can retry a hidden fiber after layout-effect cleanup. Observe the
+  // same snapshot React reads, including the transition back to "mounting".
+  const getSnapshot = () => model.isMounted !== false ||
+    model.vm.state === 'unmounting' || model.vm.state === 'unmounted';
+  return {
+    getSnapshot,
+    subscribe: (notify: () => void) => reaction(getSnapshot, notify),
+  };
+}
+
 /**
  * A Higher-Order Component that connects React components to their ViewModels, providing seamless MobX integration.
  *
@@ -292,20 +304,11 @@ export function withViewModel(
       ref,
     );
 
-    const { subscribe, getSnapshot } = state.readiness ??= isViewModel(model)
-      ? {
-        subscribe: notify => reaction(() => model.isMounted, notify),
-        // Suspense can hide and retry this fiber after layout-effect cleanup.
-        getSnapshot: () => model.isMounted !== false ||
-          model.vm.state === 'unmounting' || model.vm.state === 'unmounted',
-      }
-      : alwaysReady;
+    const { subscribe, getSnapshot } = state.readiness ??= createReadiness(model);
     const isReadyToRender = useSyncExternalStore(
       subscribe,
       getSnapshot,
-      typeof window !== 'undefined' &&
-      viewModelsConfig.mode === 'ssr' &&
-      typeof reactUse === 'function'
+      _internals.isClient && state.isSSR && typeof reactUse === 'function'
         ? readySnapshot
         : getSnapshot,
     );

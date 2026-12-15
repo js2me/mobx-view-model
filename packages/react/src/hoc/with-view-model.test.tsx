@@ -701,6 +701,26 @@ describe('withViewModel', () => {
     `);
   });
 
+  test('shows the fallback when an unmounted VM starts a new async mount', async () => {
+    let finish!: () => void;
+    let pending: Promise<void> | undefined;
+    class PageVM extends ViewModelBase {
+      protected willMount() { return pending; }
+    }
+    const store = new ViewModelStoreBase();
+    const Page = withViewModel(PageVM, () => 'ready', { fallback: () => 'loading' });
+    const view = render(<ViewModelsProvider value={store}><Page /></ViewModelsProvider>);
+    const model = store.get(PageVM)!;
+    expect(view.container.textContent).toBe('ready');
+    act(() => model.unmount());
+    pending = new Promise<void>(resolve => { finish = resolve; });
+    act(() => { void model.mount(); });
+    expect(view.container.textContent).toBe('loading');
+    await act(async () => finish());
+    expect(view.container.textContent).toBe('ready');
+    view.unmount();
+  });
+
   test('renders fallback (times)', async () => {
     class VM extends ViewModelBaseMock {
       mount() {}
