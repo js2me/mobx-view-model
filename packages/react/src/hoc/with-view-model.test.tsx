@@ -1634,6 +1634,30 @@ describe('withViewModel', () => {
   });
 
   describe('ViewModelSimple', () => {
+    test('updates every observed view of a shared VM without rerunning wrapper hooks', () => {
+      class Label {
+        text = '';
+        setPayload({ text }: { text: string }) { this.text = text; }
+      }
+      const store = new ViewModelStoreBase();
+      const config = { id: 'label', reactHook: vi.fn(), getPayload: vi.fn(props => props.payload) };
+      const Item = withViewModel(Label, ({ model }) => <span>{model.text}</span>, config);
+      const initial = { text: 'initial' };
+      const tree = (payload: typeof initial) => (
+        <ViewModelsProvider value={store}>
+          <Item payload={payload} />
+          <Item payload={initial} />
+        </ViewModelsProvider>
+      );
+      const view = render(tree(initial));
+      config.reactHook.mockClear();
+      config.getPayload.mockClear();
+      view.rerender(tree({ text: 'updated' }));
+      expect(view.getAllByText('updated')).toHaveLength(2);
+      expect(config.reactHook).toHaveBeenCalledTimes(2);
+      expect(config.getPayload).toHaveBeenCalledTimes(2);
+    });
+
     test('keeps payload updates local to each nested simple view', () => {
       class Label implements ViewModelSimple<{ text: string }> {
         text = '';

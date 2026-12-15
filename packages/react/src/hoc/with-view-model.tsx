@@ -10,7 +10,6 @@ import type {
 import { _internals, isViewModel, isViewModelClass, viewModelsConfig } from 'mobx-view-model';
 import { observer } from 'mobx-react-lite';
 import {
-  createContext,
   createElement,
   forwardRef,
   useContext,
@@ -31,8 +30,8 @@ import { ActiveViewModelProvider } from '../components/index.js';
 import { ViewModelsContext } from '../contexts/index.js';
 import {
   type UseCreateViewModelConfig,
+  observeSimplePayload,
   useViewModelState,
-  viewModelPayloadVersions,
 } from '../hooks/use-create-view-model.js';
 import { readySnapshot, subscribeNoop } from '../lib/ready-snapshot.js';
 import { reactUse } from '../lib/react-use.js';
@@ -194,7 +193,6 @@ export interface VMComponent<
   ): VMComponent<TViewModel, TComponentOriginProps, TForwardedRef>;
 }
 
-let simplePayloadContext: React.Context<number> | undefined;
 const ReactMemoSymbol = Symbol.for('react.memo');
 const alwaysReady = { subscribe: subscribeNoop, getSnapshot: readySnapshot };
 
@@ -265,17 +263,16 @@ export function withViewModel(
       : undefined);
   }
 
-  const PayloadVersionContext = isViewModelClass(VM)
-    ? null
-    : (simplePayloadContext ??= createContext(0));
-  const View = observer((PayloadVersionContext
-    ? (props: any) => {
-        // Subscribe to the revision: plain ViewModelSimple fields do not notify
-        // observer, and unchanged props alone would not rerender this view.
-        useContext(PayloadVersionContext);
+  const renderView = isViewModelClass(VM)
+    ? renderFn
+    : (props: any) => {
+        observeSimplePayload(props.model);
         return renderFn(props);
-      }
-    : renderFn) as RFunctionComponent<any>);
+      };
+  // React 18 strips ref from function component props at both HOC boundaries.
+  const View = observer((forwardRefMode
+    ? forwardRef((props: any, ref) => renderView({ ...props, ref }))
+    : renderView) as RFunctionComponent<any>);
 
   if (process.env.NODE_ENV !== 'production') {
     View.displayName = `View(${VM.name})`;
@@ -316,20 +313,12 @@ export function withViewModel(
     let child: RReactNode = null;
 
     if (isReadyToRender) {
-      const viewProps = { ...allProps, model };
-      delete viewProps.payload;
+      const { payload: _payload, ...viewProps } = allProps;
+      viewProps.model = model;
       if (forwardRefMode) {
         viewProps.ref = ref;
       }
       child = createElement(View, viewProps);
-      if (PayloadVersionContext) {
-        // The revision is internal; never add it to the user's view props.
-        child = createElement(
-          PayloadVersionContext.Provider,
-          { value: viewModelPayloadVersions.get(model) ?? 0 },
-          child,
-        );
-      }
     } else if (Fallback) {
       child = createElement(Fallback);
     }

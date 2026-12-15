@@ -2,7 +2,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { ViewModelBase, type ViewModelSimple } from 'mobx-view-model';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { ComponentType } from 'react';
-import { useRef } from 'react';
+import { createRef, useRef } from 'react';
 import type * as React from 'react';
 import { ViewModelBaseMock } from '../../../core/src/view-model/view-model.base.test.js';
 import { ViewModelStoreBaseMock } from '../../../core/src/view-model/view-model.store.base.test.js';
@@ -458,6 +458,42 @@ describe('withPropsViewModel', () => {
   });
 
   describe('ViewModelSimple', () => {
+    it('applies each update once when React strips a forwarded ref from the props', () => {
+      const updates: string[] = [];
+      class LabelVM {
+        value = '';
+        setPayload({ value }: { value: string }) {
+          if (updates.length > 5) throw new Error('Payload update loop');
+          updates.push(value);
+          this.value = value;
+        }
+      }
+      const Label = withPropsViewModel(
+        LabelVM,
+        ({ ref, model }: ViewModelProps<LabelVM, HTMLSpanElement>) => <span ref={ref}>{model.value}</span>,
+        { forwardRef: true },
+      );
+      const ref = createRef<HTMLSpanElement>();
+      const view = render(<Label ref={ref} value="first" />);
+      view.rerender(<Label ref={ref} value="second" />);
+      view.rerender(<Label ref={ref} value="third" />);
+      expect(ref.current?.textContent).toBe('third');
+      expect(updates).toEqual(['first', 'second', 'third']);
+    });
+
+    it('does not force a second render when a plain class has no payload setter', () => {
+      class LabelVM {}
+      const rendered = vi.fn();
+      const Label = withPropsViewModel<LabelVM, { value: string }>(LabelVM, ({ value }) => {
+        rendered();
+        return <span>{value}</span>;
+      });
+      const view = render(<Label value="first" />);
+      view.rerender(<Label value="second" />);
+      expect(view.container.textContent).toBe('second');
+      expect(rendered).toHaveBeenCalledTimes(2);
+    });
+
     it('renders without outer props when VM has no payload type', async () => {
       class VM implements ViewModelSimple {
         id = 'simple-id';

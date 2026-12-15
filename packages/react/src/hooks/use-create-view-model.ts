@@ -12,14 +12,14 @@ import {
   isViewModelSimple,
   viewModelsConfig,
 } from 'mobx-view-model';
-import { runInAction } from 'mobx';
+import { createAtom, runInAction } from 'mobx';
 import {
   useContext,
   useEffect,
   useId,
   useLayoutEffect,
+  useReducer,
   useRef,
-  useState,
   useSyncExternalStore,
 } from 'react';
 import type { AnyObject, Class, IsPartial, Maybe } from 'yummies/types';
@@ -49,6 +49,18 @@ const useCommitEffect =
 type VmInstance = AnyViewModel | AnyViewModelSimple;
 /** Internal revision for non-observable ViewModelSimple values. */
 export const viewModelPayloadVersions = new WeakMap<VmInstance, number>();
+const payloadAtoms = new WeakMap<VmInstance, ReturnType<typeof createAtom>>();
+
+/** Invalidate the view's existing MobX observer, including other views of this VM. */
+export function observeSimplePayload(model: VmInstance) {
+  if (!_internals.isClient) return;
+  let atom = payloadAtoms.get(model);
+  if (!atom) {
+    atom = createAtom('ViewModelSimple.payload');
+    payloadAtoms.set(model, atom);
+  }
+  atom.reportObserved();
+}
 
 type Cache = {
   vm: VmInstance;
@@ -156,7 +168,10 @@ export function useCreateViewModel(
   rawCfg?: any,
   props?: any,
 ) {
-  return useViewModelState(useContext(ViewModelsContext), VM, payload, rawCfg, props).vm;
+  const store = useContext(ViewModelsContext);
+  // Direct consumers may render plain fields outside of an observer.
+  const refresh = useReducer(incrementRevision, 0);
+  return useViewModelState(store, VM, payload, rawCfg, props, refresh).vm;
 }
 
 // The HOC also needs the current store for its custom React hook.
@@ -166,12 +181,12 @@ export function useViewModelState(
   payload: any = emptyObject,
   rawCfg?: any,
   props?: any,
+  refresh?: [number, () => void],
 ) {
   const parentViewModel = useContext(ActiveViewModelContext);
   const cache = useRef<Cache>(null!);
   let state = cache.current;
   const reactId = useId();
-  const [revision, forceRender] = useState(0);
 
   // The VM and store belong to this fiber until unmount. Only commit may
   // revive a detached VM: a render can still be discarded by React.
@@ -199,8 +214,8 @@ export function useViewModelState(
         config.id = viewModels.generateId(config);
         const existing = viewModels.get(config.id);
         if (existing) {
-          bindAfterCommit = isClient;
           if (isViewModel(existing)) config.data = existing.vm.data;
+          else bindAfterCommit = isClient;
           return existing;
         }
         if (isClient) return stageViewModel(viewModels, config, cache, resource);
@@ -277,24 +292,24 @@ export function useViewModelState(
     if (state.bindAfterCommit) {
       state.bindAfterCommit = false;
       runInAction(() => bindModel(model, payload, parentViewModel));
-      state.appliedPayload = payload;
-      state.appliedProps = props;
-    } else if (!Object.is(state.appliedPayload, payload)) {
-      state.appliedPayload = payload;
-      state.appliedProps = props;
-      model.setPayload?.(payload);
     } else {
-      return;
+      if (!model.setPayload || Object.is(state.appliedPayload, payload)) return;
+      model.setPayload(payload);
     }
+    state.appliedPayload = payload;
+    state.appliedProps = props;
     if (isViewModelSimple(model)) {
       viewModelPayloadVersions.set(
         model,
         (viewModelPayloadVersions.get(model) ?? 0) + 1,
       );
-      state.skipForcedCommit = true;
-      forceRender(incrementRevision);
+      payloadAtoms.get(model)?.reportChanged();
+      if (refresh) {
+        state.skipForcedCommit = true;
+        refresh[1]();
+      }
     }
-  }, [payload, revision]);
+  }, [payload, refresh?.[0]]);
 
   // Bind a reused VM before mount() starts work from its committed payload.
   useCommitEffect(state.mount, EMPTY_ARR);
