@@ -362,6 +362,12 @@ importers:
       mobx-solid:
         specifier: ^0.4.0
         version: 0.4.0(mobx@6.16.1)(solid-js@1.9.19)
+      mobx-v6-12:
+        specifier: npm:mobx@6.12.4
+        version: mobx@6.12.4
+      mobx-v7:
+        specifier: npm:mobx@7.0.0
+        version: mobx@7.0.0
       mobx-view-model-solid:
         specifier: workspace:*
         version: link:../solid/dist
@@ -5204,8 +5210,14 @@ packages:
     peerDependencies:
       mobx: ^6.13.6 || ^7.0.0
 
+  mobx@6.12.4:
+    resolution: {integrity: sha512-uIymg89x+HmItX1p3MG+d09irn2k63J6biftZ5Ok+UpNojS1I3NJPLfcmJT9ANnUltNlHi+HQqrVyxiAN8ISYg==}
+
   mobx@6.16.1:
     resolution: {integrity: sha512-syNcDdX3KT+Jq3je6eGjBhuc24Z68td2VG0zNFqRswaE433D9SNH5VRy/xrGbJsUixfppLLccXhAW9JSf6n+SQ==}
+
+  mobx@7.0.0:
+    resolution: {integrity: sha512-J+hR/wq6RdBnB4QXQRqGrWL9vOOLKaYhXh0ooxLAW4AE72av10Y5+xiaxohUYmPZiUswfpxMjQooYqpWkv+Fxg==}
 
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
@@ -11347,7 +11359,11 @@ snapshots:
     transitivePeerDependencies:
       - react
 
+  mobx@6.12.4: {}
+
   mobx@6.16.1: {}
+
+  mobx@7.0.0: {}
 
   mri@1.2.0: {}
 
