@@ -277,18 +277,13 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
 
   protected dettachVMConstructor(model: VMBase | AnyViewModelSimple, modelId = model.id!) {
     const constructor = (model as any).constructor as Class<any, any>;
-
-    if (this.viewModelIdsByClasses.has(constructor)) {
-      const vmIds = this.viewModelIdsByClasses
-        .get(constructor)!
-        .filter((it) => it !== modelId);
-
-      if (vmIds.length > 0) {
-        this.viewModelIdsByClasses.set(constructor, vmIds);
-      } else {
-        this.viewModelIdsByClasses.delete(constructor);
-      }
-    }
+    const vmIds = this.viewModelIdsByClasses.get(constructor);
+    if (!vmIds) return;
+    const index = vmIds.indexOf(modelId);
+    if (index < 0) return;
+    // Keep the observable array, just as attachVMConstructor does on push.
+    if (vmIds.length === 1) this.viewModelIdsByClasses.delete(constructor);
+    else vmIds.splice(index, 1);
   }
 
   clean(): void {
