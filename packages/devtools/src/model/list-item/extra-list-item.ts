@@ -1,11 +1,9 @@
 import { untracked } from 'mobx';
 import * as annotation from 'yummies/mobx';
-import {
-  applyObservable,
-  type ObservableAnnotationsArray,
-} from 'yummies/mobx';
+import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
 import type { AnyObject } from 'yummies/types';
 import type { DevtoolsInspector } from '../devtools-inspector';
+import { getAllKeys } from '../inspection/get-all-keys';
 import { sortPropertyKeys } from '../inspection/sort-property-keys';
 import type { AnyVM } from '../types';
 import { ListItem, type ListItemOperation } from './list-item';
@@ -19,7 +17,10 @@ export class ExtraListItem extends ListItem<AnyVM> {
   private get propertyListItems(): PropertyListItem[] {
     this.dataWatchAtom.reportObserved();
 
-    let keys = Object.keys(this.data || {});
+    let keys =
+      this.kind === 'store'
+        ? getAllKeys(this.data)
+        : Object.keys(this.data || {});
 
     keys = sortPropertyKeys(keys, this.inspector.settings.sortPropertiesBy);
 
@@ -50,8 +51,12 @@ export class ExtraListItem extends ListItem<AnyVM> {
 
   displayName;
 
-  constructor(inspector: DevtoolsInspector, extras: AnyObject) {
-    const displayName = 'Extras';
+  constructor(
+    inspector: DevtoolsInspector,
+    extras: AnyObject,
+    readonly kind: 'extras' | 'store' = 'extras',
+  ) {
+    const displayName = kind === 'store' ? 'Store data' : 'Extras';
     const key = `extra$$$-${displayName}-`;
 
     super(inspector, key, extras);
@@ -64,7 +69,7 @@ export class ExtraListItem extends ListItem<AnyVM> {
     applyObservable(this, annotations);
 
     untracked(() => {
-      if (!this.inspector.expansion.has(this.key)) {
+      if (kind === 'extras' && !this.inspector.expansion.has(this.key)) {
         this.expand();
       }
     });

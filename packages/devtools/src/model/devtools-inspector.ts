@@ -1,5 +1,4 @@
 import { createAtom, observable, reaction } from 'mobx';
-import { Storage } from 'mobx-swiss-knife';
 import * as annotation from 'yummies/mobx';
 import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
 import type { AnyObject, Maybe } from 'yummies/types';
@@ -7,9 +6,10 @@ import { createInspectorRows } from './create-inspector-rows';
 import type { ViewModelStoreSource } from './devtools-config';
 import type { DevtoolsSettings } from './devtools-settings';
 import { getStoreViewModels } from './inspection/get-store-view-models';
+import type { InspectorPreferences } from './inspector-preferences';
 import { ViewModelImpl } from './lib/view-model.impl';
 import { ExtraListItem } from './list-item/extra-list-item';
-import { getOwnerVm } from './list-item/get-owner-vm';
+import { getItemOwner, getOwnerVm } from './list-item/get-owner-vm';
 import type { ListItem } from './list-item/list-item';
 import { PropertyListItem } from './list-item/property-list-item';
 import { getViewModelItemKey, VMListItem } from './list-item/vm-list-item';
@@ -23,10 +23,26 @@ export interface InspectorViewport {
   scrollBy(offset: number): void;
 }
 
+export type InspectorSettings = InspectorPreferences &
+  Partial<
+    Pick<
+      DevtoolsSettings,
+      'savedSearchText' | 'persistSearch' | 'createSessionStorage'
+    >
+  >;
+
 const annotations: ObservableAnnotationsArray<DevtoolsInspector> = [
   [annotation.observableRef, 'store', 'extras', 'watchedPropertyKeys'],
   [annotation.computedShallow, 'allVms'],
-  [annotation.computed, 'tree', 'rootItems', 'rows', 'isActive'],
+  [
+    annotation.computed,
+    'tree',
+    'storeItem',
+    'extrasItem',
+    'rootItems',
+    'rows',
+    'isActive',
+  ],
   [
     annotation.actionBound,
     'setStore',
@@ -52,16 +68,13 @@ export class DevtoolsInspector {
   watchedPropertyKeys: string[];
 
   constructor(
-    readonly settings: DevtoolsSettings,
+    readonly settings: InspectorSettings,
     readonly notifications: NotificationSink,
+    private readonly options: { includeStore?: boolean } = {},
   ) {
-    const session = new Storage({
-      namespace: 'mobx-view-model-devtools',
-      type: 'session',
-      abortSignal: this.lifetime.signal,
-    });
+    const session = settings.createSessionStorage?.(this.lifetime.signal);
     this.watchedPropertyKeys =
-      session.get({ key: 'watchedPropertyKeys' }) ?? [];
+      session?.get({ key: 'watchedPropertyKeys' }) ?? [];
     this.search = new InspectorSearch({
       getRootItems: () => this.rootItems,
       getRows: () => this.rows,
@@ -93,8 +106,8 @@ export class DevtoolsInspector {
       },
       { signal: this.lifetime.signal },
     );
-    session.syncProperty(this, 'watchedPropertyKeys');
-    settings.persistSearch(this.search);
+    session?.syncProperty(this, 'watchedPropertyKeys');
+    settings.persistSearch?.(this.search);
     reaction(
       () => settings.presentationMode,
       () => this.clearExpansion(),
@@ -128,11 +141,20 @@ export class DevtoolsInspector {
     return item;
   }
 
+  get storeItem() {
+    return this.options.includeStore && this.store
+      ? new ExtraListItem(this, this.store, 'store')
+      : undefined;
+  }
+  get extrasItem() {
+    return this.extras ? new ExtraListItem(this, this.extras) : undefined;
+  }
   get rootItems(): ListItem<any>[] {
     const roots: ListItem<any>[] = this.tree.roots.map((vm) =>
       this.getVmItem(vm),
     );
-    if (this.extras) roots.push(new ExtraListItem(this, this.extras));
+    if (this.extrasItem) roots.push(this.extrasItem);
+    if (this.storeItem) roots.push(this.storeItem);
     return roots;
   }
   get rows() {
@@ -156,7 +178,16 @@ export class DevtoolsInspector {
   }
   setExtras(extras: Maybe<AnyObject>) {
     if (this.extras === extras) return;
-    this.clearItems();
+    // Changing the Extras connection must not discard a VM draft or history.
+    if (this.extras) {
+      for (const [key, item] of this.items) {
+        const owner = getItemOwner(item);
+        if (!(owner instanceof ExtraListItem) || owner.kind !== 'extras')
+          continue;
+        if (item instanceof PropertyListItem) item.destroy();
+        this.items.delete(key);
+      }
+    }
     this.extras = extras;
   }
   notifyVmChange() {

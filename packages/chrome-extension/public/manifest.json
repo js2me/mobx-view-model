@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "MobX View Models",
+  "version": "0.1.0",
+  "description": "Inspect ViewModel stores, watch properties and edit live MobX ViewModels in Chrome DevTools.",
+  "devtools_page": "devtools.html",
+  "icons": { "128": "icon.png" }
+}

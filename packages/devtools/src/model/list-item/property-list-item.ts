@@ -1,13 +1,3 @@
-import {
-  Check,
-  Copy,
-  Eye,
-  EyeSlash,
-  Pencil,
-  Play,
-  ToggleOn,
-  Xmark,
-} from '@gravity-ui/icons';
 import { action } from 'mobx';
 import type { MouseEvent } from 'react';
 import * as annotation from 'yummies/mobx';
@@ -300,13 +290,15 @@ export class PropertyListItem extends ListItem<any> {
     return this.type !== 'instance' && !this.isInaccessible;
   }
 
+  getCopyText(): string {
+    return this.nestedValueType === 'object' || this.nestedValueType === 'array'
+      ? JSON.stringify(this.data, null, 2)
+      : this.stringifiedData;
+  }
+
   private async copyValue() {
     try {
-      const value =
-        this.nestedValueType === 'object' || this.nestedValueType === 'array'
-          ? JSON.stringify(this.data, null, 2)
-          : this.stringifiedData;
-      await navigator.clipboard.writeText(value);
+      await navigator.clipboard.writeText(this.getCopyText());
     } catch (error) {
       this.inspector.notifications.push({
         title: `Failed to copy "${this.property}": ${error instanceof Error ? error.message : String(error)}`,
@@ -349,17 +341,17 @@ export class PropertyListItem extends ListItem<any> {
         this.editor.isFunctionCall
           ? {
               title: 'Call function',
-              icon: Play,
+              id: 'submitCall',
               action: this.editor.callFunction,
             }
           : {
               title: 'Apply',
-              icon: Check,
+              id: 'apply',
               action: this.editor.applyEdit,
             },
         {
           title: 'Cancel',
-          icon: Xmark,
+          id: 'cancel',
           action: this.editor.cancelEdit,
         },
       );
@@ -370,14 +362,14 @@ export class PropertyListItem extends ListItem<any> {
     if (this.dataType === 'function') {
       operations.push({
         title: 'Call',
-        icon: Play,
+        id: 'call',
         action: this.editor.startFunctionCall,
       });
     } else {
       if (this.dataType === 'boolean' && this.editor.isEditable) {
         operations.push({
           title: 'Toggle',
-          icon: ToggleOn,
+          id: 'toggle',
           action: this.editor.toggleBoolean,
         });
       }
@@ -385,7 +377,7 @@ export class PropertyListItem extends ListItem<any> {
       if (this.editor.isEditable) {
         operations.push({
           title: 'Edit',
-          icon: Pencil,
+          id: 'edit',
           action: this.editor.startEdit,
         });
       }
@@ -394,7 +386,7 @@ export class PropertyListItem extends ListItem<any> {
     if (this.isCopiable) {
       operations.push({
         title: 'Copy',
-        icon: Copy,
+        id: 'copy',
         action: () => this.copyValue(),
       });
     }
@@ -404,7 +396,7 @@ export class PropertyListItem extends ListItem<any> {
         title: this.isWatching
           ? 'Stop watching property changes'
           : 'Watch property changes',
-        icon: this.isWatching ? EyeSlash : Eye,
+        id: 'watch',
         active: this.isWatching,
         persistent: this.isWatching,
         action: () => {

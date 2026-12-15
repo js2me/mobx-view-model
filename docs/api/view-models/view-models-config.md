@@ -208,6 +208,14 @@ Internal event hooks for view model stores.
 Called when a `ViewModelStore` instance is created.  
 Useful for wiring external listeners or diagnostics.
 
+### `hooks.getStores()`
+
+Returns a snapshot of live stores announced through the browser's default creation hook. The registry uses weak references so opening [Chrome DevTools](/other/dev-tools#chrome-devtools-extension) after application startup can discover multiple stores. This optional hook is absent on the server and in browsers without `WeakRef` or `FinalizationRegistry`.
+
+```ts
+const stores = viewModelsConfig.hooks.getStores?.() ?? [];
+```
+
 ## `processRender`
 A higher-order function that processes and transforms the view render function before it is wrapped by [`withViewModel`](/react/api/with-view-model) / Solid equivalent.   
 This function enables component composition and modification at the ViewModel level, allowing for:

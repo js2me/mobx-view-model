@@ -1,4 +1,3 @@
-import { ArrowsRotateRight } from '@gravity-ui/icons';
 import { isViewModel } from 'mobx-view-model';
 import * as annotation from 'yummies/mobx';
 import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
@@ -101,7 +100,7 @@ export class VMListItem extends ListItem<AnyVM> {
     if (this.canForceUpdateView) {
       operations.push({
         title: 'Force update bound view',
-        icon: ArrowsRotateRight,
+        id: 'forceUpdate',
         action: () => {
           const result = forceUpdateViewModel(this.data);
 

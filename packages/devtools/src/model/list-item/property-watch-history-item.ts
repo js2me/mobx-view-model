@@ -1,4 +1,3 @@
-import { Copy } from '@gravity-ui/icons';
 import * as annotation from 'yummies/mobx';
 import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
 import type { Maybe } from 'yummies/types';
@@ -114,12 +113,16 @@ export class PropertyWatchHistoryListItem extends ListItem<any> {
     }
   }
 
+  getCopyText(): string {
+    return this.entry.formattedValue;
+  }
+
   get operations(): ListItemOperation<any>[] {
     return [
       {
         title: 'Copy',
-        icon: Copy,
-        action: () => navigator.clipboard.writeText(this.entry.formattedValue),
+        id: 'copy',
+        action: () => navigator.clipboard.writeText(this.getCopyText()),
       },
     ];
   }

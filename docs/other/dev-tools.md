@@ -8,6 +8,33 @@ A standalone devtools panel for inspecting and debugging your `ViewModel` instan
 
 Open the floating **ViewModels** button on this site (or press `Ctrl+F12`) to try a live demo with 13 real ViewModels. Inspect parent/child models, edit the counter and try property-path search.
 
+## Chrome DevTools extension
+
+The **View Models** tab lets you inspect multiple stores in Chrome DevTools. It works without the floating popup. Select a store, expand **Store data** or a ViewModel, then hover over a property to edit it, toggle a boolean, call a method or watch its history.
+
+![Chrome DevTools with two stores, a ViewModel tree and a live count editor](/devtools-chrome.png)
+
+1. From the [repository](https://github.com/js2me/mobx-view-model) root, run `pnpm install` and `pnpm build:extension`.
+2. Open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**.
+3. Select `packages/chrome-extension/dist`. Open DevTools on your application and select **View Models**.
+
+The current browser core exposes live stores created before you opened DevTools. The extension also uses the Vite plugin's store list. Older cores with only a creation hook expose the most recently announced store and later creations while the panel is open. For a custom name, extra data or a core without hooks, register each store in development.
+
+```ts
+import { registerDevtoolsSource } from 'mobx-view-model-devtools/inspector';
+
+const disconnect = registerDevtoolsSource({
+  store: viewModelStore,
+  name: 'Checkout',
+  extras: { cart },
+});
+
+// Remove this registration on teardown
+disconnect();
+```
+
+## In-page popup
+
 ### Connected ViewModels
 
 The inspector shows real parent/child ViewModels, observable state, computed values and methods.

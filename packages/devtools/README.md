@@ -23,6 +23,39 @@ A standalone devtools panel for inspecting and debugging your `ViewModel` instan
 
 ## [Read the docs →](https://js2me.github.io/mobx-view-model/other/dev-tools)
 
+## Chrome DevTools
+
+The [Chrome extension](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension) adds a **View Models** tab. Run `pnpm build:extension` from the repository root and load `packages/chrome-extension/dist` as an unpacked extension in `chrome://extensions` with Developer mode enabled.
+
+### Inspector API
+
+Use the `mobx-view-model-devtools/inspector` entry point for a custom UI. It exports the same tree, search, editing, history and update logic used by the popup, without mounting a renderer. The session runs in the application context. Its snapshots and commands are JSON-compatible.
+
+```ts
+import { DevtoolsSession, registerDevtoolsSource } from 'mobx-view-model-devtools/inspector';
+
+const disconnect = registerDevtoolsSource({ name: 'Cart', store: viewModelStore });
+const session = new DevtoolsSession();
+const { sources } = session.read();
+const sourceId = sources.find(source => source.name === 'Cart')?.id;
+const view = session.read({ sourceId, start: 0, count: 40 });
+const row = view.rows.find(row => row.label === 'enabled');
+if (row?.operations.some(operation => operation.id === 'toggle')) {
+  const updated = session.read({
+    sourceId,
+    command: { type: 'row', index: row.index, id: row.id, action: 'toggle' },
+  });
+  console.log(updated.rows);
+}
+
+session.destroy();
+disconnect();
+```
+
+Read again when the viewport or application changes. Use the returned source ID and row identity for each action. `edit` followed by `apply` and `call` followed by `submitCall` accept a draft in `command.content`. A failed edit keeps the editor open and returns a notification. `copy` returns `copyText` for the UI to put on the clipboard. A session owns subscriptions and timers until `destroy()`.
+
+## In-page popup
+
 
 _Script tag (no npm install)_  
 ```html

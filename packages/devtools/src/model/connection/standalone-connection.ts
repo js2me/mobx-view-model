@@ -1,21 +1,11 @@
 import type { viewModelsConfig } from 'mobx-view-model';
 import { getStoreViewModels } from '../inspection/get-store-view-models';
-import { ViewModelStoreImpl } from '../lib/view-model-store.impl';
 import type { ViewModelDevtools } from '../view-model-devtools';
+import { getStoreHooks, internalStore } from './store-discovery';
 
 type StoreHook = typeof viewModelsConfig.hooks.storeCreate;
-const CONFIG_KEYS = [
-  Symbol.for('VIEW_MODELS_CONFIG'),
-  Symbol.for('@view-model@'),
-];
-const getHooks = (): StoreHook[] =>
-  CONFIG_KEYS.flatMap((key) => {
-    const hook = Reflect.get(globalThis, key)?.hooks?.storeCreate;
-    return hook ? [hook] : [];
-  });
-
 export function captureProjectStores() {
-  return getHooks().flatMap((hook) =>
+  return getStoreHooks().flatMap(({ storeCreate: hook }) =>
     hook.lastPub?.[0] ? [hook.lastPub[0]] : [],
   );
 }
@@ -43,9 +33,9 @@ export class StandaloneConnection {
     if (devtools.isPopupOpened) this.start();
   }
   private connect = (store: Parameters<StoreHook>[0]) => {
-    if (store.constructor === ViewModelStoreImpl) return;
     // Unsupported store announcements must not interrupt the host constructor.
     try {
+      if (Reflect.get(store.constructor, internalStore)) return;
       getStoreViewModels(store);
     } catch {
       if (!this.hasReportedUnsupportedStore) {
@@ -60,7 +50,7 @@ export class StandaloneConnection {
   };
   private discover() {
     // Core 8–10 and 11 must keep their own factories and defaults.
-    for (const hook of getHooks()) {
+    for (const { storeCreate: hook } of getStoreHooks()) {
       if (this.hooks.has(hook)) continue;
       this.hooks.set(hook, hook.sub(this.connect));
       if (hook.lastPub?.[0]) this.connect(hook.lastPub[0]);

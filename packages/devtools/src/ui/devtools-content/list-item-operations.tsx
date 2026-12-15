@@ -1,3 +1,15 @@
+import {
+  ArrowsRotateRight,
+  Check,
+  Copy,
+  Eye,
+  EyeSlash,
+  FileArrowRightOut,
+  Pencil,
+  Play,
+  ToggleOn,
+  Xmark,
+} from '@gravity-ui/icons';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import type { ComponentType, ReactNode } from 'react';
@@ -11,30 +23,50 @@ export interface PropertyOperationProps {
   item: ListItem<any>;
 }
 
+const icons = {
+  refresh: ArrowsRotateRight,
+  save: FileArrowRightOut,
+  forceUpdate: ArrowsRotateRight,
+  edit: Pencil,
+  toggle: ToggleOn,
+  call: Play,
+  apply: Check,
+  submitCall: Play,
+  cancel: Xmark,
+  watch: Eye,
+  copy: Copy,
+};
+
 const renderOperationButton = (
   operation: Extract<ListItemOperation<any>, { title: string }>,
-) => (
-  <button
-    key={operation.title}
-    type="button"
-    title={operation.title}
-    data-list-item-operation
-    data-active={operation.active ? '' : undefined}
-    onMouseDown={(e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    }}
-    onClick={(e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      runInAction(() => {
-        operation.action();
-      });
-    }}
-  >
-    <operation.icon />
-  </button>
-);
+) => {
+  const Icon =
+    operation.id === 'watch' && operation.active
+      ? EyeSlash
+      : icons[operation.id];
+  return (
+    <button
+      key={operation.title}
+      type="button"
+      title={operation.title}
+      data-list-item-operation
+      data-active={operation.active ? '' : undefined}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        runInAction(() => {
+          operation.action();
+        });
+      }}
+    >
+      <Icon />
+    </button>
+  );
+};
 
 export const ListItemOperations = observer(
   ({ item }: PropertyOperationProps) => {

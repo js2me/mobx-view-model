@@ -193,8 +193,14 @@ export class PropertyEditor {
         this.host.parentListItem.data !== target.receiver
       )
         throw new Error('Function changed while editing; reopen the editor');
-      // biome-ignore lint/security/noGlobalEval: inspector function call args
-      const args = eval(`[${this.editContent.trim()}]`);
+      const input = `[${this.editContent.trim()}]`;
+      let args: unknown[];
+      try {
+        args = JSON.parse(input);
+      } catch {
+        // biome-ignore lint/security/noGlobalEval: inspector function call args on pages allowing expressions
+        args = eval(input);
+      }
       target.fn.apply(target.receiver, args);
       this.cancelEdit();
     } catch (error) {

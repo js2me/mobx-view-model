@@ -9,10 +9,31 @@ interface StoreObserverHost {
   onPopupClose(listener: () => void): () => void;
 }
 
-/** Also observes explicitly connected legacy stores with an isolated MobX runtime. */
-export class ViewModelStoreObserver {
+export class StoreSnapshot {
   private previousVms?: AnyVM[];
   private previousParents: unknown[] = [];
+
+  update(vms: AnyVM[]) {
+    const previous = this.previousVms;
+    if (
+      previous &&
+      vms.length === previous.length &&
+      vms.every(
+        (vm, index) =>
+          vm === previous[index] &&
+          vm.parentViewModel === this.previousParents[index],
+      )
+    )
+      return false;
+    this.previousVms = vms;
+    this.previousParents = vms.map((vm) => vm.parentViewModel);
+    return true;
+  }
+}
+
+/** Also observes explicitly connected legacy stores with an isolated MobX runtime. */
+export class ViewModelStoreObserver {
+  private snapshot = new StoreSnapshot();
   private timer?: ReturnType<typeof setInterval>;
   private readonly disposers;
 
@@ -25,20 +46,7 @@ export class ViewModelStoreObserver {
   }
   private check = () => {
     const vms = this.host.inspector.readViewModels();
-    const previous = this.previousVms;
-    if (
-      previous &&
-      vms.length === previous.length &&
-      vms.every(
-        (vm, index) =>
-          vm === previous[index] &&
-          vm.parentViewModel === this.previousParents[index],
-      )
-    )
-      return;
-    this.previousVms = vms;
-    this.previousParents = vms.map((vm) => vm.parentViewModel);
-    this.host.notifyVmChange();
+    if (this.snapshot.update(vms)) this.host.notifyVmChange();
   };
   private start = () => {
     if (this.timer !== undefined) return;
@@ -48,8 +56,7 @@ export class ViewModelStoreObserver {
   private stop = () => {
     clearInterval(this.timer);
     this.timer = undefined;
-    this.previousVms = undefined;
-    this.previousParents = [];
+    this.snapshot = new StoreSnapshot();
   };
   destroy() {
     this.stop();
