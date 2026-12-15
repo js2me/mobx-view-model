@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { makeObservable, observable, action } from 'mobx';
+import { makeObservable, action } from 'mobx';
+import { observableRef } from 'yummies/mobx';
 import { observer } from 'mobx-react-lite';
 import {
   ViewModelBase,
@@ -33,7 +34,6 @@ class ViewModelBaseMock<
       id: params?.id ?? '1',
       payload: params?.payload as Payload,
     });
-    makeObservable(this);
   }
 }
 
@@ -52,7 +52,7 @@ class RouteStore {
 
   constructor() {
     makeObservable(this, {
-      currentRoute: observable.ref,
+      currentRoute: observableRef,
       navigate: action,
     });
   }

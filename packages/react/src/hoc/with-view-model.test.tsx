@@ -7,7 +7,6 @@ import {
 } from '@testing-library/react';
 import {
   action,
-  comparer,
   computed,
   makeObservable,
   observable,
@@ -30,6 +29,7 @@ import { observer } from 'mobx-react-lite';
 import { sleep } from 'yummies/async';
 import { callFunction } from 'yummies/common';
 import { createCounter } from 'yummies/complex';
+import { applyObservable, comparer, observableRef } from 'yummies/mobx';
 import type { AnyObject, EmptyObject, Maybe } from 'yummies/types';
 import {
   _internals,
@@ -1180,9 +1180,9 @@ describe('withViewModel', () => {
 
 
 
-    test('View should have actual payload state (comparePayload: comparer.identity)', async () => {
+    test('View should have actual payload state (comparePayload: identity)', async () => {
       await createTestPayloadChanges({
-        vmConfig: { comparePayload: comparer.identity },
+        vmConfig: { comparePayload: (a, b) => a === b },
         expectedCounterInPayload: 3,
         expectedRerendersCountInVMComponentView: 1,
       });
@@ -1539,8 +1539,7 @@ describe('withViewModel', () => {
         constructor(params?: Partial<ViewModelParams<EmptyObject, ParentVM>>) {
           super(params);
           this.showChild = false;
-          observable(this, 'showChild');
-          makeObservable(this);
+          applyObservable(this, [[observable, 'showChild']], viewModelsConfig.observable.viewModels.useDecorators);
         }
 
         mount() {
@@ -1991,13 +1990,10 @@ describe('withViewModel', () => {
     const value = 1000;
 
     class DataStore {
-      @observable.ref
       requestingId: Maybe<number> = null;
 
-      @observable.ref
       loadedId: Maybe<number> = null;
 
-      @computed
       get id() {
         // Временный костыль
         if (this.loadedId != null) {
@@ -2008,7 +2004,7 @@ describe('withViewModel', () => {
       }
 
       constructor(params: { getValue?: () => Maybe<number> }) {
-        makeObservable(this);
+        makeObservable(this, { requestingId: observableRef, loadedId: observableRef, id: computed });
 
         if (params.getValue) {
           reaction(

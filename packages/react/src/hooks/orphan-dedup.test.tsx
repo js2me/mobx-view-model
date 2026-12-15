@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { makeObservable, observable, action, reaction, runInAction } from 'mobx';
+import { observable, reaction, runInAction } from 'mobx';
 import {
   ViewModelBase,
   ViewModelStoreBase,
@@ -27,7 +27,6 @@ class ViewModelBaseMock<
       id: params?.id ?? '1',
       payload: params?.payload as Payload,
     });
-    makeObservable(this);
   }
 }
 

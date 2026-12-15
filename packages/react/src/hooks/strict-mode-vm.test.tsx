@@ -1,4 +1,3 @@
-import { makeObservable } from 'mobx';
 import { describe, expect, test, afterEach } from 'vitest';
 import { StrictMode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
@@ -17,7 +16,6 @@ import {
 class PageVM extends ViewModelBase {
   constructor(params?: Partial<ViewModelParams>) {
     super({ ...params, id: params?.id ?? '1', payload: params?.payload as any });
-    makeObservable(this);
   }
 }
 
@@ -28,7 +26,6 @@ class LayoutVM extends ViewModelBase {
       id: params?.id ?? 'layout',
       payload: params?.payload as any,
     });
-    makeObservable(this);
   }
 }
 
@@ -39,7 +36,6 @@ class CardVM extends ViewModelBase {
       id: params?.id ?? 'card',
       payload: params?.payload as any,
     });
-    makeObservable(this);
   }
 }
 

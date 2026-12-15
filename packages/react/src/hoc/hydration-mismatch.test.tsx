@@ -14,7 +14,8 @@
  * Library-level reclaim was considered but deemed overhead.
  */
 import { act } from '@testing-library/react';
-import { makeObservable, observable, runInAction } from 'mobx';
+import { observable, runInAction } from 'mobx';
+import { applyObservable, observableRef } from 'yummies/mobx';
 import type { ReactNode } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -36,13 +37,13 @@ afterEach(() => {
  * - mount() saves ctx back to loadedContexts for serialization
  */
 class HydrationMismatchPageVM extends ViewModelBase<{}> {
-  @observable.ref ctx: { label: string } | null = null;
+  ctx: { label: string } | null = null;
 
   constructor(params: any) {
     super(params);
     // ctx loaded from loadedContexts keyed by VM id — gozon production pattern
     this.ctx = params?.viewModels?.loadedContexts?.[this.id ?? ''] ?? null;
-    makeObservable(this);
+    applyObservable(this, [[observableRef, 'ctx']], viewModelsConfig.observable.viewModels.useDecorators);
   }
 
   willMount() {
