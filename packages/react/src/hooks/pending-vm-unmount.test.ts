@@ -7,6 +7,42 @@ class SimpleVM implements ViewModelSimple {
   unmount = vi.fn();
 }
 
+test('without FinalizationRegistry only abandoned owners expire', async () => {
+  vi.stubGlobal('FinalizationRegistry', undefined);
+  vi.useFakeTimers();
+  vi.resetModules();
+  try {
+    const pending = await import('./pending-vm-unmount.js');
+    const orphan = new SimpleVM();
+    const shared = new SimpleVM();
+    const committed = {};
+    pending.registerUnconfirmed(orphan, {});
+    pending.registerUnconfirmed(shared, {});
+    pending.registerUnconfirmed(shared, committed);
+    pending.acquireVm(shared, null, committed);
+
+    // A concurrent render can yield between tasks before its first commit.
+    vi.advanceTimersByTime(0);
+    expect(orphan.unmount).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    expect(orphan.unmount).toHaveBeenCalledTimes(1);
+    expect(shared.unmount).not.toHaveBeenCalled();
+    pending.releaseVm(shared);
+    expect(shared.unmount).toHaveBeenCalledTimes(1);
+
+    const owner = {};
+    pending.registerUnconfirmed(shared, owner);
+    pending.acquireVm(shared, null, owner);
+    expect(vi.getTimerCount()).toBe(0);
+    pending.releaseVm(shared);
+    expect(shared.unmount).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
+
 test('abandoned and committed renders each release only their own reference', async () => {
   // Deliver collection notifications deterministically instead of waiting for GC.
   let finalize!: (vm: SimpleVM) => void;

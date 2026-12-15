@@ -4,6 +4,7 @@ import type {
   ViewModelStore,
 } from 'mobx-view-model';
 import { runInAction } from 'mobx';
+import { useInsertionEffect } from 'react';
 
 type VmInstance = AnyViewModel | AnyViewModelSimple;
 
@@ -22,15 +23,46 @@ export function releaseVm(vm: VmInstance): void {
   });
 }
 
-// A render may stay hidden across arbitrary commits. Only collection of its
-// hook ref proves that an uncommitted owner can no longer mount.
-const pendingOwners = typeof FinalizationRegistry === 'function'
-  ? new FinalizationRegistry<VmInstance>(releaseVm)
-  : undefined;
+// An unrelated commit tells us nothing about the fate of a pending render.
+// Without GC notifications give concurrent work a grace period, as in mobx-react-lite.
+const timers = typeof FinalizationRegistry === 'function'
+  ? null
+  : new WeakMap<object, ReturnType<typeof setTimeout> | null>();
+
+const pendingOwners: Pick<FinalizationRegistry<VmInstance>, 'register' | 'unregister'> = timers ? {
+  register(owner: object, vm: VmInstance) {
+    timers.set(owner, setTimeout(() => {
+      timers.delete(owner);
+      releaseVm(vm);
+    }, 10_000));
+  },
+  unregister(owner: object) {
+    const timer = timers.get(owner);
+    if (timer != null) clearTimeout(timer);
+    return timers.delete(owner);
+  },
+} : new FinalizationRegistry<VmInstance>(releaseVm);
+
+// Activity commits insertion effects even when it defers layout effects.
+// Stop the fallback clock until the layout effect takes over or React deletes
+// the hidden subtree. Never run user cleanup inside an insertion effect.
+export const usePendingOwner = timers
+  ? function useTimedOwner(owner: object, vm: VmInstance) {
+      useInsertionEffect(() => {
+        const timer = timers.get(owner);
+        if (timer == null) return;
+        clearTimeout(timer);
+        timers.set(owner, null);
+        return () => {
+          if (timers.delete(owner)) setTimeout(releaseVm, 0, vm);
+        };
+      }, [owner, vm]);
+    }
+  : () => {};
 
 export function acquireVm(vm: VmInstance, store: ViewModelStore | null, pendingOwner?: object): void {
   // Transfer this render's existing ownership to its commit effect.
-  if (pendingOwner && pendingOwners?.unregister(pendingOwner)) return;
+  if (pendingOwner && pendingOwners.unregister(pendingOwner)) return;
   const ownership = owners.get(vm);
   if (ownership) {
     ownership.count++;
@@ -41,8 +73,6 @@ export function acquireVm(vm: VmInstance, store: ViewModelStore | null, pendingO
 }
 
 export function registerUnconfirmed(vm: VmInstance, owner: object): void {
-  if (pendingOwners) {
-    acquireVm(vm, null);
-    pendingOwners.register(owner, vm, owner);
-  }
+  acquireVm(vm, null);
+  pendingOwners.register(owner, vm, owner);
 }

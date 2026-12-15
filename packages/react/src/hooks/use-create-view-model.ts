@@ -33,6 +33,7 @@ import {
   acquireVm,
   registerUnconfirmed,
   releaseVm,
+  usePendingOwner,
 } from './pending-vm-unmount.js';
 import { commitStagedViewModel, stageViewModel } from './staged-view-model.js';
 
@@ -256,6 +257,7 @@ export function useViewModelState(
   }
 
   const model = state.vm;
+  usePendingOwner(cache, model);
 
   // Defer mutations of an existing VM until React commits this render.
   // The initial render already binds the payload when the VM is created.
