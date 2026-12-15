@@ -4,12 +4,13 @@
 
 Provides a [ViewModelStore](/api/view-model-store/overview) instance to the Vue subtree via `provide` / `inject`, enabling [`useViewModel()`](/vue/api/use-view-model) lookups by id, class, or anchor.
 
-### API signature
+### Props
 
 ```ts
-const ViewModelsProvider: DefineComponent<{
-  value: { type: PropType<ViewModelStore>; required: true };
-}>;
+type ViewModelsProviderProps = {
+  value: ViewModelStore;
+  children?: VNodeChild | (() => VNodeChild);
+};
 ```
 
 ### Usage
@@ -33,12 +34,13 @@ const vmStore = new ViewModelStoreBase();
 
 Explicitly provides the **active** view model for descendants. Useful when you want [`useViewModel()`](/vue/api/use-view-model) **without arguments** outside a `withViewModel` subtree (which already calls `provideActiveViewModel` internally).
 
-### API signature
+### Props
 
 ```ts
-const ActiveViewModelProvider: DefineComponent<{
-  value: { type: PropType<AnyViewModel | AnyViewModelSimple>; required: true };
-}>;
+type ActiveViewModelProviderProps = {
+  value: AnyViewModel | AnyViewModelSimple;
+  children?: VNodeChild | (() => VNodeChild);
+};
 ```
 
 ### Usage
@@ -61,3 +63,5 @@ const model = useCreateViewModel(PageVM);
 ```
 
 Provider values are stable for the lifetime of their subtree. To switch the store or active model, change the provider's Vue `key` so descendants are recreated with the new context. Existing model lifecycle hooks remain tied to the store that created them.
+
+Both providers accept a default slot or a `children` prop. In a render function you can also call them directly, for example `ViewModelsProvider({ value: vmStore, children: () => h(Page) })`.

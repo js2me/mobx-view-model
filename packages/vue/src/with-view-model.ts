@@ -7,7 +7,7 @@ import type {
   ViewModelStore,
 } from 'mobx-view-model';
 import { viewModelsConfig } from 'mobx-view-model';
-import type { Component, PropType, VNodeChild } from 'vue';
+import type { Component, PropType, VNode } from 'vue';
 import { defineComponent, getCurrentInstance, h } from 'vue';
 import type {
   AnyObject,
@@ -16,7 +16,7 @@ import type {
   IsPartial,
   Maybe,
 } from 'yummies/types';
-import { useComponentProps } from './component-adapter.js';
+import { asCallableComponent, useComponentProps } from './component-adapter.js';
 import { getModelRevision } from './model-revision.js';
 import { observer } from './observer.js';
 import { provideRenderDependency } from './render-dependencies.js';
@@ -109,7 +109,7 @@ export interface VMComponent<
       ? TViewModel
       : AnyViewModel | AnyViewModelSimple
   > {
-  (props: VMComponentProps<TViewModel, TComponentOriginProps>): VNodeChild;
+  (props: VMComponentProps<TViewModel, TComponentOriginProps>): VNode;
 
   /**
    * Registers an anchor component for the same VM instance.
@@ -246,11 +246,15 @@ export function withViewModel(
       };
     },
   });
-  const Connected = observer(RawComponent) as unknown as VMComponent<any>;
-  config.anchors.push(Connected as Component);
-  Connected.connect = (anchor: Component) => {
-    if (!config.anchors.includes(anchor)) config.anchors.push(anchor);
-    return Connected;
-  };
+  const Connected = Object.assign(
+    asCallableComponent<AnyObject>(observer(RawComponent)),
+    {
+      connect(anchor: Component): VMComponent<any> {
+        if (!config.anchors.includes(anchor)) config.anchors.push(anchor);
+        return Connected;
+      },
+    },
+  );
+  config.anchors.push(Connected);
   return Connected;
 }

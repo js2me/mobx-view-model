@@ -1,5 +1,21 @@
-import type { ComponentOptions, FunctionalComponent } from 'vue';
-import { cloneVNode, getCurrentInstance, isVNode, useAttrs } from 'vue';
+import type {
+  Component,
+  ComponentOptions,
+  FunctionalComponent,
+  SetupContext,
+} from 'vue';
+import { cloneVNode, getCurrentInstance, h, isVNode, useAttrs } from 'vue';
+
+/** Keep setup and cleanup on a real Vue instance even for Component(props). */
+export function asCallableComponent<Props extends object>(
+  component: Component,
+) {
+  const Callable = (props: Props, ctx?: Pick<SetupContext, 'slots'>) =>
+    h(component, { ...props }, ctx?.slots);
+  Callable.displayName = component.name;
+  Callable.inheritAttrs = false;
+  return Callable;
+}
 
 export const toStatefulComponent = (
   component: FunctionalComponent<any, any>,

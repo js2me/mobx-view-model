@@ -22,6 +22,8 @@ export const User = withViewModel(UserVM, ({ model }) =>
 
 The render function receives the component's props except `payload`, plus `model`. The model's `props` and integration hook receive all props, including `payload`. Changes to the payload update the existing model through `setPayload`.
 
+Both `withViewModel` and `withPropsViewModel` return callable Vue components. In a render function, `User({ payload: { userId: '42' } })` and `h(User, { payload: { userId: '42' } })` each create a vnode. Use `h` or a template to pass Vue slots.
+
 Native Vue components and compiled `.vue` files can also be passed as the second argument. They declare a `model` prop; `viewModelProps<VM>()` is available for runtime props declarations in `defineComponent`.
 
 ## Configuration
@@ -62,7 +64,7 @@ export const Page = withViewModel(PageVM, () => h(Child));
 Page.connect(Anchor);
 ```
 
-Render `Page` under `ViewModelsProvider`. The connected component lookup infers the model type.
+Render `Page` under `ViewModelsProvider`. The connected component lookup infers the model type. The store registers the anchors even when it reuses a model with the same ID.
 
 
 There is no curried `withViewModel(VM)(View)` overload, matching the Solid API. Use `withViewModel(VM, View, config)`.

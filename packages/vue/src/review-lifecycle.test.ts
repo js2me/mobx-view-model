@@ -60,6 +60,7 @@ it('initializes a simple model payload and parent before mounting', () => {
   try {
     expect(model.payload).toBe(received[0]);
     expect(received[1]).toBe(received[0]);
+    expect(source).toHaveBeenCalledOnce();
   } finally {
     result.unmount();
   }

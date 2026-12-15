@@ -6,7 +6,7 @@ import {
   type ViewModelSimple,
   viewModelsConfig,
 } from 'mobx-view-model';
-import { unref, useId, watch } from 'vue';
+import { computed, unref, useId, watch } from 'vue';
 import type { AnyObject, Class, IsPartial } from 'yummies/types';
 import { useModelLifecycle } from './model-lifecycle.js';
 import { registerModelRevision } from './model-revision.js';
@@ -20,6 +20,10 @@ import { useViewModelsStore } from './use-view-model-store.js';
 const EMPTY_OBJECT = Object.freeze({});
 const resolvePayload = (source: any) =>
   typeof source === 'function' ? source() : unref(source);
+
+// A full model also satisfies ViewModelSimple structurally. Do not let the
+// simple overloads bypass its required payload or its creation config.
+type SimpleClass<T> = Class<T> & (T extends AnyViewModel ? never : unknown);
 
 export function useCreateViewModel<TViewModel extends AnyViewModel>(
   VM: Class<TViewModel>,
@@ -40,7 +44,7 @@ export function useCreateViewModel<
   TPayload extends AnyObject,
   TViewModelSimple extends ViewModelSimple<TPayload>,
 >(
-  VM: Class<TViewModelSimple>,
+  VM: SimpleClass<TViewModelSimple>,
   ...args: IsPartial<TPayload> extends true
     ? [
         payload?: ViewModelPayloadSource<TPayload>,
@@ -53,7 +57,7 @@ export function useCreateViewModel<
 ): TViewModelSimple;
 
 export function useCreateViewModel<TViewModelSimple>(
-  VM: Class<TViewModelSimple>,
+  VM: SimpleClass<TViewModelSimple>,
 ): TViewModelSimple;
 
 /** Creates a model owned by the current Vue component. */
@@ -66,7 +70,8 @@ export function useCreateViewModel(
   const store = useViewModelsStore();
   const parentViewModel = useActiveViewModel();
   const id = useId();
-  const initialPayload = resolvePayload(payload);
+  const resolvedPayload = computed(() => resolvePayload(payload));
+  const initialPayload = resolvedPayload.value;
   const config: ViewModelCreateConfig<any> = {
     ...rawConfig,
     id:
@@ -90,7 +95,10 @@ export function useCreateViewModel(
     (store
       ? store.create(config)
       : (rawConfig?.factory ?? viewModelsConfig.factory)(config));
-  if (!existing) {
+  if (existing) {
+    // A pre-created instance has not seen this component's lookup anchors.
+    if (config.anchors?.length) store?.link(VM, ...config.anchors);
+  } else {
     // Custom factories may return a simple model without an ID, just like
     // the default factory. Assign the canonical ID before the store indexes it.
     if (isViewModelSimple(model)) model.id ??= config.id;
@@ -105,12 +113,9 @@ export function useCreateViewModel(
     ? registerModelRevision(model)
     : null;
   useModelLifecycle(model, store);
-  watch(
-    () => resolvePayload(payload),
-    (next) => {
-      model.setPayload?.(next);
-      if (revision) revision.value++;
-    },
-  );
+  watch(resolvedPayload, (next) => {
+    model.setPayload?.(next);
+    if (revision) revision.value++;
+  });
   return model;
 }

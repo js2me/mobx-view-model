@@ -5,10 +5,11 @@ import type {
 } from 'mobx-view-model';
 import type { PropType, VNodeChild } from 'vue';
 import { defineComponent } from 'vue';
+import { asCallableComponent } from './component-adapter.js';
 import { provideActiveViewModel } from './use-active-view-model.js';
 import { provideViewModelsStore } from './use-view-model-store.js';
 
-export const ViewModelsProvider = defineComponent({
+const StoreProvider = defineComponent({
   name: 'ViewModelsProvider',
   props: {
     children: {
@@ -28,7 +29,7 @@ export const ViewModelsProvider = defineComponent({
   },
 });
 
-export const ActiveViewModelProvider = defineComponent({
+const ModelProvider = defineComponent({
   name: 'ActiveViewModelProvider',
   props: {
     children: {
@@ -47,3 +48,13 @@ export const ActiveViewModelProvider = defineComponent({
         : (props.children ?? slots.default?.());
   },
 });
+
+export const ViewModelsProvider =
+  asCallableComponent<InstanceType<typeof StoreProvider>['$props']>(
+    StoreProvider,
+  );
+
+export const ActiveViewModelProvider =
+  asCallableComponent<InstanceType<typeof ModelProvider>['$props']>(
+    ModelProvider,
+  );

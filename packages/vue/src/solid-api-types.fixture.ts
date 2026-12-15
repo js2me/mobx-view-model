@@ -3,6 +3,7 @@ import { h } from 'vue';
 import {
   OnlyViewModel,
   type PropsVMComponentProps,
+  useCreateViewModel,
   useViewModel,
   type ViewModelPropsChargedProps,
   type VMComponentProps,
@@ -19,6 +20,15 @@ class SimpleVM {
 
 // This fixture is compiled by ts:check; it is never rendered.
 export function checkTypes() {
+  useCreateViewModel(VM, { label: 'label', count: 1 });
+  useCreateViewModel(SimpleVM, () => ({ label: 'label', count: 1 }));
+  useCreateViewModel(class EmptyVM {});
+  // @ts-expect-error the zero-argument simple overload must not match a full model
+  useCreateViewModel(VM);
+  // @ts-expect-error full payloads must match the selected class
+  useCreateViewModel(VM, { count: 'invalid' });
+  // @ts-expect-error simple payloads must match setPayload
+  useCreateViewModel(SimpleVM, { label: 'label', count: 'invalid' });
   const Page = withViewModel<VM, { title: string }>(VM, ({ model, title }) => {
     const specific: true = model.specific;
     return h('span', title + String(specific));

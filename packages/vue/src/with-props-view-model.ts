@@ -4,7 +4,7 @@ import type {
   ViewModelComponentRef,
   ViewModelSimple,
 } from 'mobx-view-model';
-import type { Component, VNodeChild } from 'vue';
+import type { Component, VNode } from 'vue';
 import type { AnyObject, Class, EmptyObject } from 'yummies/types';
 import type { VRenderFn } from './types.js';
 import {
@@ -44,7 +44,7 @@ export interface PropsVMComponent<
       ? TViewModel
       : AnyViewModel | AnyViewModelSimple
   > {
-  (props: PropsVMComponentProps<TViewModel, TComponentOriginProps>): VNodeChild;
+  (props: PropsVMComponentProps<TViewModel, TComponentOriginProps>): VNode;
 
   connect(
     anchor: Component,
