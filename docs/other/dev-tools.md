@@ -19,7 +19,7 @@ Use the Chrome side panel to inspect your application while you work. You can al
 3. Select the extracted folder containing `manifest.json`. Pin **MobX View Models** from Chrome's Extensions menu.
 4. Open **MobX View Models** from Chrome's side panel menu or the toolbar icon. Starting with extension 0.2.1, the panel connects automatically when you open it, switch tabs or visit another site.
 
-Chrome asks for access to HTTP and HTTPS sites when you install or update the extension. If you restrict **Site access** in Chrome, automatic inspection works only on allowed sites. Closing the side panel stops its inspection.
+Chrome asks for access to HTTP and HTTPS sites when you install or update the extension. If you restrict **Site access** in Chrome, automatic inspection works only on allowed sites. Closing the side panel stops its inspection. See the [extension privacy policy](/other/chrome-extension-privacy) for details about local data processing and storage.
 
 To [build from source](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension), run `pnpm install` and `pnpm build:extension` from the repository root and load `packages/chrome-extension/dist`.
 

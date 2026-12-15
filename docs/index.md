@@ -41,3 +41,5 @@ features:
     icon: 🌐
     details: Share framework contexts across separately bundled copies of the bindings
 ---
+
+[MobX View Models extension privacy policy](/other/chrome-extension-privacy)
