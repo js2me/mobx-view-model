@@ -233,6 +233,33 @@ test('preserves drafts and watches on SPA navigation and clears them on reload',
   await expect(app.locator('output')).toHaveText('[2,4,true,"USD",80]');
 });
 
+test('explains restricted site access and resumes when access is restored', async ({
+  context,
+}) => {
+  const first = context.pages()[0];
+  await first.goto(url);
+  const side = await openSidePanel(first);
+  await expect.poll(() => side.value('count')).toBe('2');
+  const next = await context.newPage();
+  await next.goto(`${url}plugin.html`);
+  await expect.poll(() => side.value('price')).toBe('20');
+
+  const settings = await context.newPage();
+  const id = new URL(side.worker.url()).host;
+  await settings.goto(`chrome://extensions/?id=${id}`);
+  const siteAccess = settings.getByRole('combobox');
+  await siteAccess.selectOption('ON_CLICK');
+  await next.bringToFront();
+  await expect.poll(() => side.text('.empty')).toMatch(/site access/i);
+  expect(await side.exists('[data-kind="vm"]')).toBe(false);
+  await side.click('[aria-label="Refresh"]');
+  await expect.poll(() => side.text('.empty')).toMatch(/site access/i);
+  await settings.bringToFront();
+  await siteAccess.selectOption('ON_ALL_SITES');
+  await next.bringToFront();
+  await expect.poll(() => side.value('price')).toBe('20');
+});
+
 test('the side panel and DevTools share live data with independent controls and lifetimes', async ({
   context,
 }) => {

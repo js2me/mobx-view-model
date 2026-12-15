@@ -28,12 +28,15 @@ function watchDevTools(select: Select) {
   return { dispose, retry: navigate };
 }
 
+const limitedAccess =
+  'In Chrome’s Extensions menu, change Site access for MobX View Models to allow this site.';
+const restrictedPage =
+  'Chrome blocks extensions on this page. Switch to a web application to resume inspection.';
+
 function describeError(reason: unknown) {
   const message = reason instanceof Error ? reason.message : String(reason);
-  if (/must request permission/i.test(message))
-    return 'Chrome has limited site access. Allow MobX View Models to access this site in the Extensions menu.';
-  if (/cannot access|cannot be scripted/i.test(message))
-    return 'Chrome blocks extensions on this page. Switch to a web application to resume inspection.';
+  if (/must request permission/i.test(message)) return limitedAccess;
+  if (/cannot access|cannot be scripted/i.test(message)) return restrictedPage;
   return message;
 }
 
@@ -56,6 +59,17 @@ export function watchTarget(select: Select) {
       if (current !== revision || tab?.id == null) return;
       windowId = tab.windowId;
       tabId = tab.id;
+      // Chrome hides the URL without site access and can leave executeScript
+      // pending indefinitely when the user has selected "On click".
+      if (!tab.url && !tab.pendingUrl) {
+        const allSites = await chrome.permissions.contains({
+          origins: chrome.runtime.getManifest().host_permissions,
+        });
+        if (current !== revision) return;
+        documentId = undefined;
+        select(undefined, allSites ? restrictedPage : limitedAccess);
+        return;
+      }
       // Chrome also emits loading/complete for history.pushState. Identify the
       // document in the isolated world before starting or replacing a session.
       const [frame] = await chrome.scripting.executeScript({
