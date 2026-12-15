@@ -5,7 +5,6 @@ import type {
   ViewModelResource,
   ViewModelStore,
 } from 'mobx-view-model';
-import { runInAction } from 'mobx';
 
 type VmInstance = AnyViewModel | AnyViewModelSimple;
 
@@ -49,7 +48,7 @@ export const getRenderPhaseViewModel = <T extends VmInstance>(
   let vm: VmInstance | undefined;
   if (typeof lookup === 'string') {
     vm = entries?.get(lookup)?.vm;
-  } else if (entries) {
+  } else if (entries?.size) {
     for (const entry of entries.values()) {
       if (matchesLookup(entry, lookup)) {
         vm = entry.vm;
@@ -104,7 +103,7 @@ export const stageViewModel = (
   config: ViewModelCreateConfig<any>,
   owner: object,
   resource?: ViewModelResource,
-): VmInstance => {
+): StagedVm => {
   let stagedStore = stagedStores.get(store);
   if (!stagedStore) {
     const entries = new Map<string, StagedVm>();
@@ -119,7 +118,7 @@ export const stageViewModel = (
   const staged = stagedStore.entries.get(config.id);
   if (staged) {
     config.data = staged.config.data;
-    return staged.vm;
+    return staged;
   }
 
   if (resource) config.data = resource.read(config.id);
@@ -127,12 +126,13 @@ export const stageViewModel = (
     ...config,
     viewModels: stagedStore.renderStore,
   }) as VmInstance;
-  stagedStore.entries.set(config.id, { vm, config, epoch: stagedStore.epoch });
+  const entry = { vm, config, epoch: stagedStore.epoch };
+  stagedStore.entries.set(config.id, entry);
   stagedVmRegistry?.register(owner, { entries: stagedStore.entries, id: config.id, vm }, vm);
-  return vm;
+  return entry;
 };
 
-/** Registers a render-phase VM after React has committed its owning fiber. */
+/** Called inside the mount action, including when React replays an effect. */
 export const commitStagedViewModel = (
   store: ViewModelStore,
   config: ViewModelCreateConfig<any>,
@@ -144,11 +144,9 @@ export const commitStagedViewModel = (
     stagedVmRegistry?.unregister(vm);
   }
 
-  // Two committed fibers may share an explicit ID and the same staged VM.
-  // connect() invokes init(), so it must run only for the first commit.
-  if (store.get(config.id) !== vm) {
-    runInAction(() => store.connect(vm, config));
-  }
+  // Reconnect the original ID after cleanup, without repeating init() for
+  // shared owners or overwriting a replacement that committed in the meantime.
+  if (!store.get(config.id)) store.connect(vm, config);
   if (stagedStore?.entries.size && !stagedStore.sweepScheduled) {
     stagedStore.sweepScheduled = true;
     // Entries staged after this commit belong to the next sweep.

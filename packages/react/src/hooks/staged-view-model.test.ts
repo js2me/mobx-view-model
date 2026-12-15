@@ -25,8 +25,8 @@ test('render lookups preserve order, anchors and committed instances', () => {
   const store = new ViewModelStoreBase();
   const anchor = {};
   const committed = store.define(configFor('committed', [anchor]));
-  const first = stageViewModel(store, configFor('first', [anchor]), {}) as SimpleVM;
-  const last = stageViewModel(store, configFor('last', [anchor]), {}) as SimpleVM;
+  const first = stageViewModel(store, configFor('first', [anchor]), {}).vm as SimpleVM;
+  const last = stageViewModel(store, configFor('last', [anchor]), {}).vm as SimpleVM;
   const renderStore = first.renderStore;
 
   for (const lookup of [SimpleVM, anchor]) {
@@ -49,8 +49,8 @@ test('committing shared staged IDs initializes once and does not duplicate looku
   vi.useFakeTimers();
   const store = new ViewModelStoreBase();
   const config = configFor('shared');
-  const vm = stageViewModel(store, config, {}) as SimpleVM;
-  expect(stageViewModel(store, configFor('shared'), {})).toBe(vm);
+  const vm = stageViewModel(store, config, {}).vm as SimpleVM;
+  expect(stageViewModel(store, configFor('shared'), {}).vm).toBe(vm);
 
   commitStagedViewModel(store, config, vm);
   commitStagedViewModel(store, config, vm);
@@ -65,10 +65,10 @@ test('a scheduled sweep preserves VMs staged after its commit epoch', () => {
   const store = new ViewModelStoreBase();
   stageViewModel(store, configFor('orphan'), {});
   const config = configFor('committed');
-  const committed = stageViewModel(store, config, {});
+  const committed = stageViewModel(store, config, {}).vm;
   commitStagedViewModel(store, config, committed);
   const laterConfig = configFor('later');
-  const later = stageViewModel(store, laterConfig, {});
+  const later = stageViewModel(store, laterConfig, {}).vm;
 
   vi.runAllTimers();
   expect(getRenderPhaseViewModel(store, 'orphan')).toBeNull();
@@ -81,9 +81,13 @@ test('a scheduled sweep preserves VMs staged after its commit epoch', () => {
 test('a staged VM shadows a committed instance with the same lookup ID', () => {
   vi.useFakeTimers();
   const store = new ViewModelStoreBase();
-  const staged = stageViewModel(store, configFor('shared'), {}) as SimpleVM;
-  store.define(configFor('shared'));
+  const config = configFor('shared');
+  const staged = stageViewModel(store, config, {}).vm as SimpleVM;
+  const replacement = store.define(configFor('shared'));
 
   expect(staged.renderStore.getIds(SimpleVM)).toEqual(['shared']);
   expect(staged.renderStore.getAll(SimpleVM)).toEqual([staged]);
+  commitStagedViewModel(store, config, staged);
+  expect(store.get('shared')).toBe(replacement);
+  expect(staged.renderStore.get('shared')).toBe(replacement);
 });

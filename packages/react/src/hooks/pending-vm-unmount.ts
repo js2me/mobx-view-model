@@ -8,7 +8,7 @@ import { useInsertionEffect } from 'react';
 
 type VmInstance = AnyViewModel | AnyViewModelSimple;
 
-type Ownership = { count: number; store: ViewModelStore | null };
+type Ownership = { count: number; store: ViewModelStore | null; committed: boolean };
 const owners = new WeakMap<VmInstance, Ownership>();
 
 export function releaseVm(vm: VmInstance): void {
@@ -60,19 +60,29 @@ export const usePendingOwner = timers
     }
   : () => {};
 
-export function acquireVm(vm: VmInstance, store: ViewModelStore | null, pendingOwner?: object): void {
-  // Transfer this render's existing ownership to its commit effect.
-  if (pendingOwner && pendingOwners.unregister(pendingOwner)) return;
-  const ownership = owners.get(vm);
-  if (ownership) {
-    ownership.count++;
-    if (store) ownership.store = store;
-  } else {
-    owners.set(vm, { count: 1, store });
+function retainVm(vm: VmInstance, store: ViewModelStore | null) {
+  let ownership = owners.get(vm);
+  if (!ownership) {
+    ownership = { count: 0, store, committed: false };
+    owners.set(vm, ownership);
+  } else if (store) {
+    ownership.store = store;
   }
+  ownership.count++;
+  return ownership;
+}
+
+/** Returns true only for the first commit, even with several pending renders. */
+export function acquireVm(vm: VmInstance, store: ViewModelStore | null, pendingOwner?: object): boolean {
+  const ownership = pendingOwner && pendingOwners.unregister(pendingOwner)
+    ? owners.get(vm)!
+    : retainVm(vm, store);
+  if (ownership.committed) return false;
+  ownership.committed = true;
+  return true;
 }
 
 export function registerUnconfirmed(vm: VmInstance, owner: object): void {
-  acquireVm(vm, null);
+  retainVm(vm, null);
   pendingOwners.register(owner, vm, owner);
 }

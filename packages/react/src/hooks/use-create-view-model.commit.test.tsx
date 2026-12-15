@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { ViewModelStoreBase, type ViewModelSimple } from 'mobx-view-model';
-import { StrictMode, useState } from 'react';
+import { autorun } from 'mobx';
+import { ViewModelBase, ViewModelStoreBase, type ViewModelSimple } from 'mobx-view-model';
+import { StrictMode, Suspense, useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ViewModelsProvider } from '../components/index.js';
 import { useCreateViewModel } from './use-create-view-model.js';
@@ -36,6 +37,96 @@ const createFixture = () => {
 };
 
 afterEach(cleanup);
+
+test('store observers see one update for registration and synchronous mount', () => {
+  const store = new ViewModelStoreBase();
+  const states: string[] = [];
+  class PageVM extends ViewModelBase {}
+  const Page = () => {
+    useCreateViewModel(PageVM, {}, { id: 'page' });
+    return null;
+  };
+  const dispose = autorun(() => {
+    const vm = store.get(PageVM);
+    if (vm) states.push(vm.vm.state);
+  });
+  try {
+    render(<ViewModelsProvider value={store}><Page /></ViewModelsProvider>);
+    expect(states).toEqual(['mounted']);
+  } finally {
+    dispose();
+  }
+});
+
+test('a throwing mount releases the store entry and aborts its signal', () => {
+  const store = new ViewModelStoreBase();
+  const aborted = vi.fn();
+  class PageVM extends ViewModelBase {
+    protected willMount() {
+      this.unmountSignal.addEventListener('abort', aborted);
+      throw new Error('mount failed');
+    }
+  }
+  const Page = () => {
+    useCreateViewModel(PageVM, {}, { id: 'page' });
+    return null;
+  };
+  expect(() => render(<ViewModelsProvider value={store}><Page /></ViewModelsProvider>))
+    .toThrow('mount failed');
+  expect(store.get('page')).toBeNull();
+  expect(aborted).toHaveBeenCalledTimes(1);
+});
+
+test('a suspended sibling cannot change the first staged payload before mount', () => {
+  const store = new ViewModelStoreBase();
+  const mounted = vi.fn();
+  class Plain {
+    value = '';
+    setPayload(payload: Payload) { this.value = payload.value; }
+    mount() { mounted(this.value); }
+  }
+  const pending = new Promise<void>(() => {});
+  const Consumer = ({ value }: Payload) => {
+    const model = useCreateViewModel(Plain, { value }, { VM: Plain, id: 'same', payload: { value } });
+    if (value === 'pending') throw pending;
+    return <span>{model.value}</span>;
+  };
+  render(
+    <ViewModelsProvider value={store}>
+      <Consumer value="committed" />
+      <Suspense fallback={null}><Consumer value="pending" /></Suspense>
+    </ViewModelsProvider>,
+  );
+  expect(mounted.mock.calls).toEqual([['committed']]);
+  expect(store.get<Plain>('same')?.value).toBe('committed');
+});
+
+test('a shared simple VM starts work once and stops when the last owner leaves', () => {
+  const { vm, Page } = createFixture();
+  const props = { payload: { value: 'same' } };
+  const view = render(<><Page {...props} /><Page {...props} /></>);
+  expect(vm.mount).toHaveBeenCalledTimes(1);
+  view.rerender(<><Page {...props} /></>);
+  expect(vm.unmount).not.toHaveBeenCalled();
+  view.unmount();
+  expect(vm.unmount).toHaveBeenCalledTimes(1);
+});
+
+test('a newly committed owner of a stored ViewModelBase mounts with its explicit payload', () => {
+  const mounted = vi.fn();
+  class PageVM extends ViewModelBase<Payload> {
+    protected willMount() { mounted(this.payload.value); }
+  }
+  const store = new ViewModelStoreBase();
+  const existing = store.define({ VM: PageVM, id: 'page', payload: { value: 'old' } });
+  const Page = () => {
+    useCreateViewModel(PageVM, { value: 'current' }, { id: 'page' });
+    return null;
+  };
+  render(<ViewModelsProvider value={store}><Page /></ViewModelsProvider>);
+  expect(store.get('page')).toBe(existing);
+  expect(mounted.mock.calls).toEqual([['current']]);
+});
 
 test('reconnects a simple VM after StrictMode effect cleanup', async () => {
   const { store, vm, Page, PlainVM } = createFixture();

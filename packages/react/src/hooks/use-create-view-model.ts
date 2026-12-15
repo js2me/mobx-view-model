@@ -214,11 +214,17 @@ export function useViewModelState(
         config.id = viewModels.generateId(config);
         const existing = viewModels.get(config.id);
         if (existing) {
+          bindAfterCommit = isClient;
           if (isViewModel(existing)) config.data = existing.vm.data;
-          else bindAfterCommit = isClient;
           return existing;
         }
-        if (isClient) return stageViewModel(viewModels, config, cache, resource);
+        if (isClient) {
+          const entry = stageViewModel(viewModels, config, cache, resource);
+          // Only the creator can bind during render. Another fiber with the
+          // same ID might suspend and never commit its payload.
+          bindAfterCommit = entry.config !== config;
+          return entry.vm;
+        }
       }
 
       config.data = resource?.read(config.id);
@@ -243,7 +249,6 @@ export function useViewModelState(
       });
     }
 
-    let firstClientCommit = isClient;
     state = cache.current = {
       vm: model,
       appliedPayload: payload,
@@ -251,29 +256,22 @@ export function useViewModelState(
       bindAfterCommit,
       promise: lifecycleResult,
       isSSR,
-      mount: () => {
-        if (viewModels) {
-          if (firstClientCommit) commitStagedViewModel(viewModels, config, model);
-          else if (!viewModels.has(config.id)) {
-            runInAction(() => viewModels.connect(model, config));
-          }
-        }
-
-        acquireVm(model, viewModels, firstClientCommit && !viewModels ? cache : undefined);
-        firstClientCommit = false;
-        const mountResult = runInAction(() => mountLifecycle(model));
-        if (mountResult) {
-          state.promise = mountResult;
-        }
-
-        if (isSSR && isViewModel(model) && model.vm.state === 'mounted') {
-          runInAction(() => {
+      // Publish registration and synchronous mount in one MobX transaction.
+      mount: () => runInAction(() => {
+        const firstOwner = acquireVm(model, viewModels, viewModels ? undefined : cache);
+        try {
+          if (viewModels) commitStagedViewModel(viewModels, config, model);
+          if (firstOwner) state.promise = mountLifecycle(model);
+          if (isSSR && isViewModel(model) && model.vm.state === 'mounted') {
             model.vm.state = 'hydrated';
-          });
+          }
+        } catch (error) {
+          // React never installs the cleanup of an effect that throws.
+          releaseVm(model);
+          throw error;
         }
-
         return () => releaseVm(model);
-      },
+      }),
     };
   }
 
@@ -291,7 +289,12 @@ export function useViewModelState(
     }
     if (state.bindAfterCommit) {
       state.bindAfterCommit = false;
-      runInAction(() => bindModel(model, payload, parentViewModel));
+      if (isViewModel(model)) {
+        // Keep preloaded data when the consumer did not supply a payload.
+        if (payload !== emptyObject && !Object.is(model.payload, payload)) model.setPayload(payload);
+      } else {
+        runInAction(() => bindModel(model, payload, parentViewModel));
+      }
     } else {
       if (!model.setPayload || Object.is(state.appliedPayload, payload)) return;
       model.setPayload(payload);
