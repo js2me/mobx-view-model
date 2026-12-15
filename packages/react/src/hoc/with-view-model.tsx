@@ -208,6 +208,17 @@ function createReadiness(model: AnyViewModel | AnyViewModelSimple) {
   };
 }
 
+function useModelReady(state: ReturnType<typeof useViewModelState>) {
+  const { subscribe, getSnapshot } = state.readiness ??= createReadiness(state.vm);
+  return useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    _internals.isClient && state.isSSR && typeof reactUse === 'function'
+      ? readySnapshot
+      : getSnapshot,
+  );
+}
+
 /**
  * A Higher-Order Component that connects React components to their ViewModels, providing seamless MobX integration.
  *
@@ -275,7 +286,11 @@ export function withViewModel(
       : undefined);
   }
 
-  const renderView = isViewModelClass(VM)
+  // Choose once per HOC so the hook order stays fixed. Simple VMs have no
+  // readiness lifecycle and only need the view's existing MobX subscription.
+  const hasLifecycle = isViewModelClass(VM);
+  const useReady = hasLifecycle ? useModelReady : readySnapshot;
+  const renderView = hasLifecycle
     ? renderFn
     : (props: any) => {
         observeSimplePayload(props.model);
@@ -304,15 +319,7 @@ export function withViewModel(
       ref,
     );
 
-    const { subscribe, getSnapshot } = state.readiness ??= createReadiness(model);
-    const isReadyToRender = useSyncExternalStore(
-      subscribe,
-      getSnapshot,
-      _internals.isClient && state.isSSR && typeof reactUse === 'function'
-        ? readySnapshot
-        : getSnapshot,
-    );
-
+    const isReadyToRender = useReady(state);
     let child: RReactNode = null;
 
     if (isReadyToRender) {
