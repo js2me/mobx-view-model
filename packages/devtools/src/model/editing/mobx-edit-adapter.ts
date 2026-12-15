@@ -144,10 +144,12 @@ function observeForeignAtom(atom: MobxAtom, changed: () => void) {
   const HostComputed = atom.constructor as new (
     options: IComputedValueOptions<void>,
   ) => ComputedAtom & { keepAlive_: boolean; suspend_(): void; set(): void };
+  let recomputed = false;
   const tracker = new HostComputed({
     name: 'DevTools property tracker',
     keepAlive: true,
     get() {
+      recomputed = true;
       try {
         computed.get();
       } catch {
@@ -163,8 +165,10 @@ function observeForeignAtom(atom: MobxAtom, changed: () => void) {
   tracker.onBecomeStale_ = () =>
     queueMicrotask(() => {
       if (!tracker.keepAlive_) return;
+      // MobX skips the tracking getter when the host comparer reports equality.
+      recomputed = false;
       tracker.get();
-      changed();
+      if (recomputed) changed();
     });
   tracker.get();
   return () => tracker.set();

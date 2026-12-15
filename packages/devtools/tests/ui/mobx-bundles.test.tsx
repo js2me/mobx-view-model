@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInThisContext } from 'node:vm';
 import { act, cleanup } from '@testing-library/react';
-import { observable, runInAction } from 'mobx';
+import { autorun, observable, runInAction } from 'mobx';
 import { describe, expect, it } from 'vitest';
+import { readPropertyValue } from '@/model/editing/mobx-edit-adapter';
 import { inspect } from './inspect';
 
 // Simulate two independent bundles of the same MobX build, including distinct
@@ -166,6 +167,37 @@ it('updates repeated computed overrides when the host MobX runtime is isolated',
 });
 
 describe.each(['mobx', 'mobx-v7'])('isolated %s host', (name) => {
+  it('respects the host computed comparer when notifying the inspector', async () => {
+    const host = createIsolatedHost(name);
+    const model = host.observable(
+      {
+        count: 1,
+        get status() {
+          return { enabled: this.count > 0 };
+        },
+      },
+      {
+        status: host.computed<{ enabled: boolean }>({
+          equals: (prev, next) => prev.enabled === next.enabled,
+        }),
+      },
+    );
+    const seen: unknown[] = [];
+    const stop = autorun(() => {
+      seen.push(readPropertyValue(model, 'status', true));
+    });
+    try {
+      model.count = 2;
+      await Promise.resolve();
+      expect(seen).toEqual([{ enabled: true }]);
+      model.count = 0;
+      await Promise.resolve();
+      expect(seen).toEqual([{ enabled: true }, { enabled: false }]);
+    } finally {
+      stop();
+    }
+  });
+
   it('edits the live object created by a computed and releases it on unmount', async () => {
     const host = createIsolatedHost(name);
     const model = host.observable({
