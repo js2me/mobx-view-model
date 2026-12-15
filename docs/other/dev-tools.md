@@ -17,7 +17,9 @@ Use the Chrome side panel to inspect your application while you work. You can al
 1. Download `mobx-view-model-chrome-extension-<version>.zip` from **Assets** in a [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) (0.6.0 or later) and extract it.
 2. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**.
 3. Select the extracted folder containing `manifest.json`. Pin **MobX View Models** from Chrome's Extensions menu.
-4. Open the application and click the toolbar icon. The side panel follows the active tab. Click the icon again to grant temporary access on a new tab or after changing origins.
+4. Open **MobX View Models** from Chrome's side panel menu or the toolbar icon. Starting with extension 0.2.1, the panel connects automatically when you open it, switch tabs or visit another site.
+
+Chrome asks for access to HTTP and HTTPS sites when you install or update the extension. If you restrict **Site access** in Chrome, automatic inspection works only on allowed sites. Closing the side panel stops its inspection.
 
 To [build from source](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension), run `pnpm install` and `pnpm build:extension` from the repository root and load `packages/chrome-extension/dist`.
 
@@ -25,7 +27,7 @@ Try it on this site. Select **Documentation**, expand **DocsDemoCounterVM** and 
 
 ![Chrome DevTools with two stores, a ViewModel tree and a live count editor](/devtools-chrome.png)
 
-The current browser core exposes live stores created before you opened DevTools. The extension also uses the Vite plugin's store list. Older cores with only a creation hook expose the most recently announced store and later creations while the panel is open. For a custom name, extra data or a core without hooks, register each store in development.
+The current browser core exposes live stores created before you opened DevTools. The extension also uses the Vite plugin's store list. On older cores with only a creation hook, both panels can see the most recently announced store and live stores discovered while either panel was open. For a custom name, extra data or a core without hooks, register each store in development.
 
 ```ts
 import { registerDevtoolsSource } from 'mobx-view-model-devtools/inspector';

@@ -51,16 +51,40 @@ export interface DiscoveredSource extends DevtoolsSource {
   name: string;
 }
 
+// Older cores expose just the last announcement. A second panel needs the
+// stores the first one saw, even if it connects after the app has mounted.
+type StoreHook = StoreHooks['storeCreate'];
+const legacyStores = new WeakMap<StoreHook, LegacyStores>();
+
+class LegacyStores {
+  readonly refs = new Set<WeakRef<ViewModelStoreSource>>();
+  private readonly seen = new WeakSet<ViewModelStoreSource>();
+  private readers = 0;
+  private unsubscribe?: VoidFunction;
+
+  private remember = (store: ViewModelStoreSource) => {
+    if (!store || typeof store !== 'object' || this.seen.has(store)) return;
+    this.seen.add(store);
+    this.refs.add(new WeakRef(store));
+  };
+
+  connect(hook: StoreHook) {
+    if (this.readers++ > 0) return;
+    this.unsubscribe = hook.sub(this.remember);
+    if (hook.lastPub) this.remember(hook.lastPub[0]);
+  }
+
+  disconnect() {
+    if (--this.readers > 0) return;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+  }
+}
+
 export class StoreDiscovery {
   private nextId = 0;
   private readonly ids = new WeakMap<object, number>();
-  private readonly legacy = new Map<
-    StoreHooks['storeCreate'],
-    {
-      dispose: VoidFunction;
-      stores: Set<WeakRef<ViewModelStoreSource>>;
-    }
-  >();
+  private readonly legacy = new Map<StoreHook, LegacyStores>();
 
   private idFor(key: object) {
     const id = this.ids.get(key) ?? ++this.nextId;
@@ -112,28 +136,26 @@ export class StoreDiscovery {
         for (const store of getStores()) add({ store });
         continue;
       }
-      // Older core versions retain just the last announcement. Subscribe once
-      // so multiple stores created between panel reads are also discoverable.
       let connection = this.legacy.get(storeCreate);
       if (!connection) {
-        const stores = new Set<WeakRef<ViewModelStoreSource>>();
-        const remember = (store: ViewModelStoreSource) => {
-          if (store && typeof store === 'object')
-            stores.add(new WeakRef(store));
-        };
-        connection = { stores, dispose: storeCreate.sub(remember) };
+        connection = legacyStores.get(storeCreate) ?? new LegacyStores();
+        legacyStores.set(storeCreate, connection);
+        connection.connect(storeCreate);
         this.legacy.set(storeCreate, connection);
-        if (storeCreate.lastPub) remember(storeCreate.lastPub[0]);
       }
-      for (const ref of connection.stores) {
+      for (const ref of connection.refs) {
         const store = ref.deref();
         if (store) add({ store });
-        else connection.stores.delete(ref);
+        else connection.refs.delete(ref);
       }
     }
     for (const [hook, connection] of this.legacy) {
-      if (!hooks.some(({ storeCreate }) => storeCreate === hook)) {
-        connection.dispose();
+      if (
+        !hooks.some(
+          ({ storeCreate, getStores }) => storeCreate === hook && !getStores,
+        )
+      ) {
+        connection.disconnect();
         this.legacy.delete(hook);
       }
     }
@@ -141,7 +163,7 @@ export class StoreDiscovery {
   }
 
   destroy() {
-    for (const { dispose } of this.legacy.values()) dispose();
+    for (const connection of this.legacy.values()) connection.disconnect();
     this.legacy.clear();
   }
 }

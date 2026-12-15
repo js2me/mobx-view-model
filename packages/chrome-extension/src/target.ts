@@ -20,19 +20,20 @@ function watchDevTools(select: Select) {
   window.addEventListener('view-models-shown', show);
   window.addEventListener('view-models-hidden', hide);
   show();
-  return () => {
+  function dispose() {
     chrome.devtools.network.onNavigated.removeListener(navigate);
     window.removeEventListener('view-models-shown', show);
     window.removeEventListener('view-models-hidden', hide);
-  };
+  }
+  return { dispose, retry: navigate };
 }
 
 function describeError(reason: unknown) {
   const message = reason instanceof Error ? reason.message : String(reason);
   if (/must request permission/i.test(message))
-    return 'Click the MobX View Models extension icon to inspect this tab.';
+    return 'Chrome has limited site access. Allow MobX View Models to access this site in the Extensions menu.';
   if (/cannot access|cannot be scripted/i.test(message))
-    return 'Chrome blocks extensions on this page. Open your application and click the MobX View Models icon.';
+    return 'Chrome blocks extensions on this page. Switch to a web application to resume inspection.';
   return message;
 }
 
@@ -91,18 +92,26 @@ export function watchTarget(select: Select) {
   const grant = (tab: chrome.tabs.Tab) => {
     if (tab.id === tabId) void update();
   };
+  const accessChanged = (permissions: chrome.permissions.Permissions) => {
+    if (permissions.origins?.length) void update();
+  };
   chrome.tabs.onActivated.addListener(activate);
   chrome.tabs.onUpdated.addListener(navigate);
   chrome.tabs.onReplaced.addListener(replace);
   chrome.action.onClicked.addListener(grant);
+  chrome.permissions.onAdded.addListener(accessChanged);
+  chrome.permissions.onRemoved.addListener(accessChanged);
   document.addEventListener('visibilitychange', switchTab);
   void update();
-  return () => {
+  function dispose() {
     ++revision;
     chrome.tabs.onActivated.removeListener(activate);
     chrome.tabs.onUpdated.removeListener(navigate);
     chrome.tabs.onReplaced.removeListener(replace);
     chrome.action.onClicked.removeListener(grant);
+    chrome.permissions.onAdded.removeListener(accessChanged);
+    chrome.permissions.onRemoved.removeListener(accessChanged);
     document.removeEventListener('visibilitychange', switchTab);
-  };
+  }
+  return { dispose, retry: update };
 }

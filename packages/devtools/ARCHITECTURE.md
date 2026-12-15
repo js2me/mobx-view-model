@@ -33,7 +33,9 @@ The two core configuration symbols remain independent. Only their store creation
 
 The extension bundles this entry into `page.js`. The application context retains live objects and executes row operations. `InspectorRequest` and `InspectorSnapshot` carry the viewport, suggestions, display settings and actions between the page and the React panel. Each action checks the row index and identity before execution. The panel serializes requests, coalesces viewport changes and drops requests from earlier navigations. It writes copied text to the clipboard and keeps preferences in its own origin.
 
-Both surfaces share one React panel and one bundled inspector per page. DevTools uses `inspectedWindow.eval`. The toolbar action opens Chrome's side panel and grants temporary access through `activeTab`. The side panel checks the main document ID when the active tab or its loading status changes. It pins `scripting.executeScript` calls to that document, so a same-document route change preserves drafts and a reload cannot receive edits from the previous page.
+Both surfaces share one React panel and one bundled inspector per page. DevTools uses `inspectedWindow.eval`. HTTP and HTTPS host permissions let the visible side panel connect without a toolbar action. The side panel checks the main document ID when the active tab, its loading status or site permissions change. It pins `scripting.executeScript` calls to that document, so a same-document route change preserves drafts and a reload cannot receive edits from the previous page.
+
+For older cores without `getStores()`, both panels share one subscription per creation hook. The last reader disconnects the subscription. Previously discovered stores remain available through weak references while the application still owns them.
 
 Each surface owns a separate `DevtoolsSession` and sends a fresh token on connection. Hiding a panel calls `suspend()` to release subscriptions and retain search, expansion and watched keys in a weak map. Leaving the document or exceeding the idle timeout disposes the session. The panel requests new snapshots while visible. The page contains no polling loop.
 

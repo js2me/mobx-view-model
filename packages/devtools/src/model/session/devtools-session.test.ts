@@ -280,6 +280,36 @@ it('collects legacy announcements between reads and releases the subscription', 
   expect(storeCreate.subs).toHaveLength(0);
 });
 
+it('shares live legacy stores across panels and unsubscribes when both hide', () => {
+  const key = Symbol.for('VIEW_MODELS_CONFIG');
+  const storeCreate = createPubSub<[ViewModelStoreSource]>();
+  const previous = Reflect.get(globalThis, key);
+  Reflect.set(globalThis, key, { hooks: { storeCreate } });
+  cleanup.push(() => Reflect.set(globalThis, key, previous));
+  const side = new DevtoolsSession();
+  cleanup.push(() => side.destroy());
+  const first = store({ id: 'first' });
+  storeCreate(first);
+  session.read();
+  storeCreate(first);
+  storeCreate(store({ id: 'second' }));
+  expect(side.read().sources).toHaveLength(2);
+  expect(storeCreate.subs).toHaveLength(1);
+
+  session.suspend();
+  expect(storeCreate.subs).toHaveLength(1);
+  storeCreate(store({ id: 'third' }));
+  expect(side.read().sources).toHaveLength(3);
+  side.suspend();
+  expect(storeCreate.subs).toHaveLength(0);
+
+  storeCreate(store({ id: 'latest' }));
+  expect(session.read().sources).toHaveLength(4);
+  expect(storeCreate.subs).toHaveLength(1);
+  session.destroy();
+  expect(storeCreate.subs).toHaveLength(0);
+});
+
 it('combines Vite, standalone and explicit sources without duplicating or opening a popup', () => {
   const one = store({ id: 'first' });
   const two = store({ id: 'second' });

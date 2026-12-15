@@ -110,7 +110,10 @@ export function useInspector(display: InspectorDisplay) {
     }
 
     dispatch.current = (command, sourceId) => {
-      if (!connection) return;
+      if (!connection) {
+        if (command?.type === 'refresh') void watcher.retry();
+        return;
+      }
       if (sourceId !== undefined && sourceId !== activeSource) {
         queue.length = 0;
         activeSource = sourceId;
@@ -130,7 +133,7 @@ export function useInspector(display: InspectorDisplay) {
       connection?.close();
       connection = undefined;
     }
-    const unwatch = watchTarget((target, message) => {
+    const watcher = watchTarget((target, message) => {
       stop();
       activeSource = undefined;
       setSnapshot(undefined);
@@ -144,7 +147,7 @@ export function useInspector(display: InspectorDisplay) {
     if (viewport.current) resize.observe(viewport.current);
     window.addEventListener('pagehide', stop);
     return () => {
-      unwatch();
+      watcher.dispose();
       stop();
       resize.disconnect();
       window.removeEventListener('pagehide', stop);

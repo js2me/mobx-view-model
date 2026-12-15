@@ -1,10 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 import { test, url } from './browser';
-import { openPanel, panelControls } from './devtools';
+import { attach, openPanel, panelControls } from './devtools';
 
 test.use({ autoDevTools: false });
 
-async function openSidePanel(app: Page) {
+async function openSidePanel(app: Page, from: 'toolbar' | 'menu' = 'toolbar') {
   const context = app.context();
   const cdp = await context.browser()!.newBrowserCDPSession();
   const worker =
@@ -12,22 +12,107 @@ async function openSidePanel(app: Page) {
     (await context.waitForEvent('serviceworker'));
   const id = new URL(worker.url()).host;
 
-  // Trigger Chrome's toolbar action, including its temporary activeTab grant.
-  // Opening panel.html as a regular page would bypass the side panel lifecycle.
-  const clickIcon = async (page: Page) => {
-    const { targetInfos } = await cdp.send('Target.getTargets', {
-      filter: [{ type: 'tab' }],
-    });
-    const tab = targetInfos.find((target) => target.url === page.url());
-    if (!tab) throw new Error('Missing Chrome tab');
-    await cdp.send('Extensions.triggerAction', { id, targetId: tab.targetId });
-    return tab.targetId;
-  };
+  const { targetInfos } = await cdp.send('Target.getTargets', {
+    filter: [{ type: 'tab' }],
+  });
+  const tab = targetInfos.find((target) => target.url === app.url());
+  if (!tab) throw new Error('Missing Chrome tab');
+  const { targetId } = tab;
 
-  const targetId = await clickIcon(app);
+  // Exercise Chrome's real panel lifecycle. The side panel menu opens it
+  // without triggering the toolbar action or granting activeTab.
+  if (from === 'toolbar') {
+    await cdp.send('Extensions.triggerAction', { id, targetId });
+  } else {
+    const run = await attach(cdp, (url) => url.endsWith('/devtools.html'));
+    const windowId = await worker.evaluate(
+      async () => (await chrome.windows.getCurrent()).id,
+    );
+    await run(`chrome.sidePanel.open({ windowId: ${windowId} })`);
+  }
+
   const side = await panelControls(cdp, '/panel.html');
-  return { ...side, cdp, targetId, clickIcon, worker };
+  return { ...side, cdp, targetId, worker };
 }
+
+test.describe('opening the side panel while DevTools is open', () => {
+  test.use({ autoDevTools: true });
+
+  test('connects to the active site without a toolbar click', async ({
+    context,
+  }) => {
+    const app = context.pages()[0];
+    await app.goto(url);
+    await expect(app.locator('output')).toHaveText('[2,4,true,"USD",80]');
+    const side = await openSidePanel(app, 'menu');
+    await expect.poll(() => side.value('count')).toBe('2');
+    await side.submit('count', '12');
+    await expect(app.locator('output')).toHaveText('[12,24,true,"USD",80]');
+
+    // Crossing origins revokes any temporary grant the previous site had.
+    const secure = 'https://example.test/app';
+    await app.route(secure, (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<script>
+        const model = { id: 'cart', amount: 42 };
+        window.__MOBX_VM_PLUGIN_STORES__ = [{ viewModels: new Map([[model.id, model]]) }];
+      </script>`,
+      }),
+    );
+    await app.goto(secure);
+    await expect.poll(() => side.value('amount')).toBe('42');
+    expect(await side.exists('[data-label="count"]')).toBe(false);
+    await side.submit('amount', '72');
+    expect(
+      await app.evaluate(
+        () =>
+          Reflect.get(
+            globalThis,
+            '__MOBX_VM_PLUGIN_STORES__',
+          )[0].viewModels.get('cart').amount,
+      ),
+    ).toBe(72);
+  });
+
+  test('includes stores already discovered by DevTools on an older core', async ({
+    context,
+  }) => {
+    const app = context.pages()[0];
+    await app.goto(url);
+    await app.evaluate(() => {
+      // Older cores only expose storeCreate and its latest announcement.
+      const { hooks } = Reflect.get(globalThis, Symbol.for('@view-model@'));
+      delete hooks.getStores;
+    });
+    const tab = await openPanel(await context.newCDPSession(app));
+    await expect.poll(() => tab.value('count')).toBe('80');
+    await app.evaluate(() => {
+      const { storeCreate } = Reflect.get(
+        globalThis,
+        Symbol.for('@view-model@'),
+      ).hooks;
+      const Store = storeCreate.lastPub[0].constructor;
+      const cart = new Store();
+      cart.viewModels.set('item', { id: 'item', quantity: 36 });
+      Reflect.set(globalThis, 'appStores', [cart, new Store()]);
+    });
+    await expect.poll(() => tab.text('aside header .count')).toBe('3');
+
+    const side = await openSidePanel(app, 'menu');
+    await expect.poll(() => side.text('aside header .count')).toBe('3');
+    await side.chooseStore(1);
+    await expect.poll(() => side.value('quantity')).toBe('36');
+    expect(await tab.value('count')).toBe('80');
+    await tab.select(false);
+    await side.submit('quantity', '42');
+    await expect.poll(() => side.value('quantity')).toBe('42');
+    await tab.select(true);
+    await expect.poll(() => tab.text('aside header .count')).toBe('3');
+    await tab.chooseStore(1);
+    await expect.poll(() => tab.value('quantity')).toBe('42');
+  });
+});
 
 test('the toolbar icon opens a working inspector without DevTools', async ({
   context,
@@ -72,7 +157,7 @@ test('the toolbar icon opens a working inspector without DevTools', async ({
   await expect(app.locator('#view-model-devtools')).toHaveCount(0);
 });
 
-test('follows tab grants and navigation, releases inactive stores and handles restricted pages', async ({
+test('automatically follows tabs and navigation, releases inactive stores and handles restricted pages', async ({
   context,
 }) => {
   const app = context.pages()[0];
@@ -85,13 +170,9 @@ test('follows tab grants and navigation, releases inactive stores and handles re
 
   const next = await context.newPage();
   await next.goto(`${url}plugin.html`);
-  await expect
-    .poll(() => side.text('.empty'))
-    .toContain('Click the MobX View Models');
-  expect(await side.exists('[data-kind="vm"]')).toBe(false);
-  await expect(app.locator('body')).toHaveAttribute('data-observing', 'false');
-  await side.clickIcon(next);
   await expect.poll(() => side.value('price')).toBe('20');
+  expect(await side.exists('[data-label="count"]')).toBe(false);
+  await expect(app.locator('body')).toHaveAttribute('data-observing', 'false');
   await side.submit('price', '17');
   await expect(next.locator('output')).toHaveText('51');
   expect(
@@ -118,10 +199,6 @@ test('follows tab grants and navigation, releases inactive stores and handles re
     .poll(() => side.text('.empty'))
     .toContain('Chrome blocks extensions');
   await app.goto(url);
-  await expect
-    .poll(() => side.text('.empty'))
-    .toContain('Click the MobX View Models');
-  await side.clickIcon(app);
   await expect.poll(() => side.value('count')).toBe('2');
   await next.bringToFront();
   await expect.poll(() => side.value('price')).toBe('17');
