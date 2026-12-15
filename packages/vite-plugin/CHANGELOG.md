@@ -1,5 +1,54 @@
 # mobx-view-model-vite-plugin
 
+## 2.0.7
+
+### Patch Changes
+
+- Updated dependencies [dbc4b5d]
+  - mobx-view-model-devtools@0.5.0
+
+## 2.0.6
+
+### Patch Changes
+
+- 31b754f: Fix hot updates that could crash ViewModels or leave old code running. Reload the page when an update cannot safely preserve state. Also fix component names and ViewModel detection in files with comments, template strings, or inherited classes.
+
+## 2.0.5
+
+### Patch Changes
+
+- Updated dependencies [4cc49ac]
+  - mobx-view-model-devtools@0.4.1
+
+## 2.0.4
+
+### Patch Changes
+
+- Updated dependencies [fff3a20]
+  - mobx-view-model-devtools@0.4.0
+
+## 2.0.3
+
+### Patch Changes
+
+- Updated dependencies [50829c1]
+  - mobx-view-model-devtools@0.3.1
+
+## 2.0.2
+
+### Patch Changes
+
+- Updated dependencies [323e8f6]
+  - mobx-view-model-devtools@0.3.0
+
+## 2.0.1
+
+### Patch Changes
+
+- Updated dependencies [678ef31]
+- Updated dependencies [678ef31]
+  - mobx-view-model-devtools@0.2.0
+
 ## 2.0.0
 
 ### Patch Changes

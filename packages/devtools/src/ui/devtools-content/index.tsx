@@ -1,209 +1,117 @@
-import {
-  BarsAscendingAlignLeftArrowDown,
-  BarsDescendingAlignCenter,
-  BarsDescendingAlignLeftArrowUp,
-  FolderTree,
-  ListUl,
-  Magnifier,
-  Xmark,
-} from '@gravity-ui/icons';
+import 'simplebar-core/dist/simplebar.css';
 import { type ViewModelProps, withViewModel } from 'mobx-view-model-react';
 import type { CSSProperties, ReactNode } from 'react';
 import { cx } from 'yummies/css';
-import { VMListItem } from '@/model/list-item/vm-list-item';
+import { LIST_ITEM_HEIGHT } from '@/model/inspector-scroll';
 import { ExtraListItem } from '@/model/list-item/extra-list-item';
-import { IconToggleButton } from '../shared/icon-toggle-button';
+import { VMListItem } from '@/model/list-item/vm-list-item';
+import { InspectorToolbar } from './inspector-toolbar';
+import { ExtraListItemRender } from './list-items/extra-list-item-render';
+import { ListItemRender } from './list-items/list-item-render';
+import { VmListItemRender } from './list-items/vm-list-item-render';
 import { DevtoolsContentVM } from './model';
 import { Notifications } from './notifications';
+import { ScrollbarLayout } from './scrollbar-layout';
+import { SearchField } from './search-field';
 import { SettingsButton } from './settings-button';
-import { VmListItemRender } from './list-items/vm-list-item-render';
-import { ExtraListItemRender } from './list-items/extra-list-item-render';
 import css from './styles.module.css';
+
+interface ContentProps extends ViewModelProps<DevtoolsContentVM> {
+  className?: string;
+  headerContent?: ReactNode;
+  style?: CSSProperties;
+}
 
 export const VmDevtoolsContent = withViewModel(
   DevtoolsContentVM,
-  ({
-    model,
-    className,
-    headerContent,
-    style: propsStyle,
-    ...props
-  }: {
-    className?: string;
-    headerContent?: ReactNode;
-    style?: CSSProperties;
-  } & ViewModelProps<DevtoolsContentVM>) => {
-    const { devtools } = model.payload;
-
+  ({ model, className, headerContent, ...props }: ContentProps) => {
+    const { devtools } = model;
+    const { inspector, settings } = devtools;
     return (
       <div
         {...props}
-        className={cx(css.vmContent, className)}
         ref={model.contentRef}
+        className={cx(css.vmContent, className)}
         data-sticky-vm-active={model.stickyVmItem ? '' : undefined}
-        style={
-          {
-            ...propsStyle,
-          } as CSSProperties
-        }
       >
-        <div className={css.gradientBlurLayer} aria-hidden="true">
-          <div className={css.gradientBlur} />
-        </div>
-        <div className={css.vmContentHeader}>
-          <Notifications />
-          <div className={css.vmContentHeaderTitle} data-content-header>
-            <img className={css.vmContentHeaderLogo} src={devtools.logoUrl} />
-            <span className={css.vmContentHeaderTitleText}>
-              mobx-view-model devtools
-              <SettingsButton devtools={devtools} />
-            </span>
-            {headerContent}
-          </div>
-          <div
-            className={cx(css.vmContentControlPanel, {
-              [css.searchIsActive]: devtools.searchEngine.isActive,
-            })}
-          >
-            <div className={css.vmContentControlPanelActions}>
-              <IconToggleButton
-                onUpdate={devtools.handleChangePresentationMode}
-                options={[
-                  {
-                    value: 'tree',
-                    icon: FolderTree,
-                  },
-                  {
-                    value: 'list',
-                    icon: ListUl,
-                  },
-                ]}
-                value={devtools.presentationMode}
+        <ScrollbarLayout>
+          <div className={css.vmContentHeader}>
+            <Notifications model={devtools.notifications} />
+            <div className={css.vmContentHeaderTitle} data-content-header>
+              <img
+                className={css.vmContentHeaderLogo}
+                src={devtools.logoUrl}
+                alt=""
               />
-              <IconToggleButton
-                onUpdate={devtools.handleSortPropertiesChange}
-                options={[
-                  {
-                    value: 'none',
-                    icon: BarsDescendingAlignCenter,
-                  },
-                  {
-                    value: 'asc',
-                    icon: BarsAscendingAlignLeftArrowDown,
-                  },
-                  {
-                    value: 'desc',
-                    icon: BarsDescendingAlignLeftArrowUp,
-                  },
-                ]}
-                value={devtools.sortPropertiesBy}
-              />
+              <span className={css.vmContentHeaderTitleText}>
+                ViewModels{' '}
+                <span className={css.connectionBadge}>
+                  {inspector.allVms.length} live
+                </span>
+              </span>
+              <SettingsButton payload={{ settings }} />
+              {headerContent}
             </div>
             <div
               className={cx(
-                css.vmContentInput,
-                devtools.searchEngine.isActive && css.filled,
+                css.vmContentControlPanel,
+                inspector.search.isActive && css.searchIsActive,
               )}
             >
-              <Magnifier />
-              {devtools.searchEngine.suggestionSuffix && (
-                <div className={css.inputGhost} aria-hidden="true">
-                  <span className={css.inputGhostTyped}>
-                    {devtools.searchEngine.searchText}
-                  </span>
-                  <span className={css.inputGhostSuggestion}>
-                    {devtools.searchEngine.suggestionSuffix}
-                  </span>
-                </div>
-              )}
-              <input
-                ref={devtools.searchEngine.searchInputRef}
-                autoFocus
-                value={devtools.searchEngine.searchText}
-                onChange={devtools.searchEngine.handleSearchInput}
-                onKeyDown={devtools.searchEngine.handleKeyDown}
-                onFocus={devtools.searchEngine.handleSearchInputFocus}
-                onBlur={devtools.searchEngine.handleSearchInputBlur}
-                placeholder={
-                  devtools.searchEngine.suggestionSuffix
-                    ? ''
-                    : 'search by property path or ViewModel name'
-                }
-                className={
-                  devtools.searchEngine.suggestionSuffix
-                    ? css.inputWithSuggestion
-                    : undefined
-                }
-              />
-              <button onClick={devtools.searchEngine.resetSearch}>
-                <Xmark />
-              </button>
+              <InspectorToolbar settings={settings} />
+              <SearchField search={inspector.search} />
             </div>
-            {devtools.searchEngine.shouldShowSuggestions && (
-              <div className={css.inputSuggestions} aria-hidden="true">
-                <span className={css.inputGhostTyped}>
-                  {devtools.searchEngine.searchText}
-                </span>
-                <div className={css.inputSuggestionsList}>
-                  {devtools.searchEngine.suggestionItems.map(
-                    (suggestion, index) => (
-                      <div
-                        key={`${suggestion.owner.key}/${suggestion.value}`}
-                        onMouseEnter={() => {
-                          devtools.searchEngine.selectSuggestionAtIndex(index);
-                        }}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          devtools.searchEngine.applySuggestionFromClick(
-                            suggestion,
-                            index,
-                          );
-                        }}
-                        className={cx(
-                          css.inputSuggestionItem,
-                          index ===
-                            devtools.searchEngine.selectedSuggestionIndex &&
-                            css.selected,
-                        )}
-                      >
-                        {!devtools.searchEngine.isNestedSearch && (
-                          <span
-                            className={`${css.inputSuggestionOwner} ${css[suggestion.owner.type]}`}
-                          >
-                            {suggestion.owner.name}
-                          </span>
-                        )}
-                        <span className={css.inputSuggestionValue}>
-                          {suggestion.value}
-                        </span>
-                      </div>
-                    ),
-                  )}
-                </div>
-              </div>
-            )}
           </div>
-        </div>
-        <div
-          className={css.stickyVmHeader}
-          style={{
-            display: model.stickyVmItem ? undefined : 'none',
-          }}
-        >
-          {model.stickyVmItem instanceof VMListItem ? (
-            <VmListItemRender item={model.stickyVmItem} compact />
-          ) : model.stickyVmItem instanceof ExtraListItem ? (
-            <ExtraListItemRender item={model.stickyVmItem} />
-          ) : null}
-        </div>
-        <div
-          className={css.vmContentVirtualScroll}
-          style={{ height: model.virtualHeight }} // 10_0000
-        >
-          <div className={css.vmContentVirtualizedContent}>
-            {model.itemNodes}
+          <div
+            className={css.stickyVmHeader}
+            style={{ display: model.stickyVmItem ? undefined : 'none' }}
+          >
+            {model.stickyVmItem instanceof VMListItem ? (
+              <VmListItemRender item={model.stickyVmItem} compact />
+            ) : model.stickyVmItem instanceof ExtraListItem ? (
+              <ExtraListItemRender item={model.stickyVmItem} />
+            ) : null}
           </div>
-        </div>
+          {model.listItems.length === 0 && (
+            <div className={css.emptyState}>
+              {inspector.search.isActive
+                ? 'No matching ViewModels or properties'
+                : 'Connect a ViewModel store to start inspecting.'}
+            </div>
+          )}
+          <div
+            className={css.vmContentVirtualScroll}
+            style={{ height: model.virtualHeight }}
+          >
+            <div className={css.vmContentVirtualizedContent}>
+              {model.topOffset > 0 && (
+                <div style={{ height: model.topOffset }} />
+              )}
+              {model.visibleItems.map((item, index) => {
+                const isStickySource =
+                  index + model.startIndex === model.stickyVmItemIndex;
+                return (
+                  <div
+                    key={item.key}
+                    className={
+                      isStickySource ? css.listItemStickySource : undefined
+                    }
+                    style={
+                      isStickySource
+                        ? { height: LIST_ITEM_HEIGHT }
+                        : { display: 'contents' }
+                    }
+                  >
+                    <ListItemRender item={item} />
+                  </div>
+                );
+              })}
+              {model.bottomOffset > 0 && (
+                <div style={{ height: model.bottomOffset }} />
+              )}
+            </div>
+          </div>
+        </ScrollbarLayout>
       </div>
     );
   },

@@ -1,60 +1,94 @@
 import { ArrowsRotateRight } from '@gravity-ui/icons';
-import { computed, makeObservable, untracked } from 'mobx';
-import { isViewModel, type ViewModelParams } from 'mobx-view-model';
+import { isViewModel } from 'mobx-view-model';
+import * as annotation from 'yummies/mobx';
+import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
+import type { DevtoolsInspector } from '../devtools-inspector';
+import { forceUpdateViewModel } from '../editing/force-update-view-model';
+import { getAllKeys } from '../inspection/get-all-keys';
+import { getViewModelBaseKeys } from '../inspection/get-view-model-base-keys';
+import { sortPropertyKeys } from '../inspection/sort-property-keys';
 import type { AnyVM } from '../types';
-import { forceUpdateViewModel } from '../utils/force-update-view-model';
-import { getAllKeys } from '../utils/get-all-keys';
-import { getViewModelBaseKeys } from '../utils/get-view-model-base-keys';
-import { sortPropertyKeys } from '../utils/sort-property-keys';
-import type { ViewModelDevtools } from '../view-model-devtools';
 import { ListItem, type ListItemOperation } from './list-item';
 import { PropertyListItem } from './property-list-item';
+import { VMPropertiesListItem } from './vm-properties-list-item';
+
+const annotations: ObservableAnnotationsArray<VMListItem> = [
+  [annotation.computed, 'propertyKeys'],
+  [annotation.computedStruct, 'childVMListItems', 'propertyListItems'],
+];
 
 export class VMListItem extends ListItem<AnyVM> {
-  private get childVMListItems(): VMListItem[] {
-    this.dataWatchAtom.reportObserved();
-
-    return this.allVms
-      .filter((maybeChildVm) => {
-        const params = this.getVmParams(maybeChildVm);
-        return params?.parentViewModel && params.parentViewModel === this.data;
-      })
-      .map((it) => new VMListItem(this.devtools, it, this.allVms, this));
+  get isExpanded() {
+    return (
+      this.inspector.expansion.get(this.key) ??
+      this.inspector.autoExpandViewModels
+    );
   }
-
-  private get propertyListItems(): PropertyListItem[] {
-    this.dataWatchAtom.reportObserved();
-
+  get isExpandable() {
+    return (
+      this.propertyKeys.length > 0 ||
+      (this.inspector.tree.children.get(this.data)?.length ?? 0) > 0
+    );
+  }
+  get childVMListItems(): VMListItem[] {
+    return (this.inspector.tree.children.get(this.data) ?? []).map((vm) =>
+      this.inspector.getVmItem(vm),
+    );
+  }
+  get propertyKeys() {
     let keys = getAllKeys(this.data);
-
-    if (this.devtools.hideViewModelBaseMembers) {
-      const baseKeys = getViewModelBaseKeys();
+    if (
+      this.inspector.settings.shouldHideBaseProperties(
+        this.inspector.search.isActive,
+      )
+    ) {
+      const baseKeys = getViewModelBaseKeys(this.data);
       keys = keys.filter((key) => !baseKeys.has(key));
     }
+    return sortPropertyKeys(keys, this.inspector.settings.sortPropertiesBy);
+  }
 
-    keys = sortPropertyKeys(keys, this.devtools.sortPropertiesBy);
+  get groupsBaseProperties() {
+    return (
+      this.inspector.settings.groupViewModelBaseMembers &&
+      !this.inspector.search.isActive
+    );
+  }
 
-    return keys.map((property, order) => {
+  get basePropertyKeys() {
+    const baseKeys = getViewModelBaseKeys(this.data);
+    return this.propertyKeys.filter((key) => baseKeys.has(key));
+  }
+
+  get vmPropertiesItem() {
+    return VMPropertiesListItem.create(this);
+  }
+
+  private get propertyListItems(): ListItem<any>[] {
+    this.dataWatchAtom.reportObserved();
+
+    const baseKeys = this.groupsBaseProperties
+      ? getViewModelBaseKeys(this.data)
+      : null;
+    const keys = baseKeys
+      ? this.propertyKeys.filter((key) => !baseKeys.has(key))
+      : this.propertyKeys;
+    const items: ListItem<any>[] = keys.map((property, order) => {
       return PropertyListItem.create(
-        this.devtools,
+        this.inspector,
         property,
         property,
         order,
         this,
       );
     });
+    if (this.groupsBaseProperties && this.basePropertyKeys.length)
+      items.push(this.vmPropertiesItem);
+    return items;
   }
 
   get children(): ListItem<any>[] {
     return [...this.propertyListItems, ...this.childVMListItems];
-  }
-
-  private getVmParams(vm: AnyVM): null | ViewModelParams {
-    if ('vmParams' in vm) {
-      return vm.vmParams as ViewModelParams;
-    }
-
-    return null;
   }
 
   getSavedTempVarNotification(tempVarName: string) {
@@ -72,12 +106,12 @@ export class VMListItem extends ListItem<AnyVM> {
           const result = forceUpdateViewModel(this.data);
 
           if (!result.ok) {
-            this.devtools.notifications.push({ title: result.error });
+            this.inspector.notifications.push({ title: result.error });
             return;
           }
 
           this.reportDataChanged();
-          this.devtools.notifications.push({
+          this.inspector.notifications.push({
             title: `Bound view for ${this.displayName} (${this.data.id}) was force-updated`,
           });
         },
@@ -92,11 +126,19 @@ export class VMListItem extends ListItem<AnyVM> {
   }
 
   get depth(): number {
-    if (this.parent && this.devtools.presentationMode === 'tree') {
-      return this.parent.depth + 1;
+    if (this.inspector.settings.presentationMode !== 'tree') return 0;
+    let depth = 0;
+    let vm = this.inspector.tree.parents.get(this.data);
+    while (vm) {
+      depth++;
+      vm = this.inspector.tree.parents.get(vm);
     }
+    return depth;
+  }
 
-    return 0;
+  get parent(): VMListItem | undefined {
+    const vm = this.inspector.tree.parents.get(this.data);
+    return vm ? this.inspector.getVmItem(vm) : undefined;
   }
 
   get parentLabel(): string | null {
@@ -107,16 +149,11 @@ export class VMListItem extends ListItem<AnyVM> {
 
   displayName;
 
-  constructor(
-    devtools: ViewModelDevtools,
-    vm: AnyVM,
-    private allVms: AnyVM[],
-    private parent?: VMListItem,
-  ) {
+  constructor(inspector: DevtoolsInspector, vm: AnyVM) {
     const displayName = vm.constructor.name;
-    const key = `${displayName}-${vm.id}`;
+    const key = getViewModelItemKey(vm);
 
-    super(devtools, key, vm);
+    super(inspector, key, vm);
 
     this.displayName = displayName;
     this.searchData = {
@@ -124,14 +161,9 @@ export class VMListItem extends ListItem<AnyVM> {
       id: (vm.id || '').toLowerCase().trim(),
     };
 
-    computed.struct(this, 'childVMListItems');
-    computed.struct(this, 'propertyListItems');
-    makeObservable(this);
-
-    untracked(() => {
-      if (!this.cache.has(this.expandKey)) {
-        this.expand();
-      }
-    });
+    applyObservable(this, annotations);
   }
 }
+
+export const getViewModelItemKey = (vm: AnyVM) =>
+  `${vm.constructor.name}-${vm.id}`;

@@ -1,5 +1,17 @@
 # mobx-view-model
 
+## 11.1.0
+
+### Minor Changes
+
+- dbc4b5d: Add MobX 7 peer dependency support. Core and devtools use the tree-shakeable annotation namespace from yummies 7.23.
+
+## 11.0.1
+
+### Patch Changes
+
+- 56bbaab: Point the npm package homepage to the GitHub Pages documentation site.
+
 ## 11.0.0
 
 ### Major Changes

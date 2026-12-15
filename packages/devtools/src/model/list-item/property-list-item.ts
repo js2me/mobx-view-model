@@ -1,54 +1,85 @@
-import { Check, Copy, Eye, EyeSlash, Pencil, Play, ToggleOn, Xmark } from '@gravity-ui/icons';
 import {
-  action,
-  computed,
-  makeObservable,
-  observable,
-  runInAction,
-} from 'mobx';
+  Check,
+  Copy,
+  Eye,
+  EyeSlash,
+  Pencil,
+  Play,
+  ToggleOn,
+  Xmark,
+} from '@gravity-ui/icons';
+import { action } from 'mobx';
+import type { MouseEvent } from 'react';
+import * as annotation from 'yummies/mobx';
+import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
 import type { Maybe } from 'yummies/types';
+import type { DevtoolsInspector } from '../devtools-inspector';
+import { PropertyEditor } from '../editing/property-editor';
+import type { SetEntryIdentity } from '../editing/set-entry-identity';
 import {
-  getCollectionKind,
-  getMapEntryAt,
-  getSetValueAt,
   type CollectionKind,
-} from '../utils/collection-like';
-import { createDatePreviewChildren } from '../utils/create-date-preview-children';
-import { formatSearchSegmentKey } from '../utils/format-search-key';
-import { getAllKeys } from '../utils/get-all-keys';
+  getCollectionKind,
+  getSetValueAt,
+} from '../inspection/collection-like';
 import {
-  getConstructorName,
-  isInaccessible,
-  INACCESSIBLE,
-} from '../utils/safe-access';
-import { sortPropertyListItems } from '../utils/sort-property-keys';
+  detectPropertyValueType,
+  getPropertyInstanceClassName,
+} from '../inspection/detect-property-value-type';
+import { getViewModelBaseKeys } from '../inspection/get-view-model-base-keys';
+import { getIndexedMapEntryAt } from '../inspection/map-entry-index';
+import { INACCESSIBLE } from '../inspection/safe-access';
+import { formatSearchSegmentKey } from '../search/format-search-key';
 import {
-  PropertyWatcher,
-  type PropertyWatchHistoryEntry,
-} from '../utils/property-watcher';
-import type { ViewModelDevtools } from '../view-model-devtools';
+  createPropertyChildren,
+  hasPropertyChildren,
+} from './create-property-children';
 import { ListItem, type ListItemOperation } from './list-item';
 import { MetaListItem } from './meta-list-item';
-import { PropertyEditor } from './property-editor';
+import { PropertyWatch } from './property-watch';
 import { PropertyWatchHistoryHeaderListItem } from './property-watch-history-header-item';
 import { PropertyWatchHistoryListItem } from './property-watch-history-item';
 import { VMListItem } from './vm-list-item';
 
+const annotations: ObservableAnnotationsArray<PropertyListItem> = [
+  [
+    annotation.computed,
+    'order',
+    'property',
+    'path',
+    'collectionEntryIndex',
+    'type',
+    'searchData',
+    'propertyClosingTag',
+    'dataType',
+    'stringifiedDataType',
+    'instanceClassName',
+    'nestedValueType',
+    'mapEntryKey',
+    'isInaccessibleDisplay',
+    'extraContent',
+    'isWatching',
+    'watchHistory',
+  ],
+  [action, 'handleWatchClick', 'clearWatchHistory'],
+];
+
 export class PropertyListItem extends ListItem<any> {
   editor = new PropertyEditor(this);
 
-  isWatching = false;
-
-  watchHistory: PropertyWatchHistoryEntry[] = [];
-
-  private watcher = new PropertyWatcher();
+  readonly watch = new PropertyWatch(this);
+  get isWatching() {
+    return this.watch.isWatching;
+  }
+  get watchHistory() {
+    return this.watch.history;
+  }
 
   get isExpanded() {
-    return this.devtools.searchEngine.isPropertyItemExpanded(this);
+    return this.inspector.search.isPropertyItemExpanded(this);
   }
 
   get isExpandable() {
-    return this.devtools.searchEngine.isPropertyItemExpandable(this);
+    return hasPropertyChildren(this.data, this.nestedValueType);
   }
 
   get data(): any {
@@ -65,20 +96,25 @@ export class PropertyListItem extends ListItem<any> {
         this.collectionEntryKind === 'map' &&
         getCollectionKind(parentData) === 'map'
       ) {
-        return getMapEntryAt(parentData, this.collectionEntryIndex)?.[1];
+        return getIndexedMapEntryAt(
+          this.parent,
+          this.collectionEntryIndex,
+        )?.[1];
       }
 
       if (
         this.collectionEntryKind === 'set' &&
         getCollectionKind(parentData) === 'set'
       ) {
-        return getSetValueAt(parentData, this.collectionEntryIndex);
+        return this.setEntryIdentity
+          ? this.setEntryIdentity.value
+          : getSetValueAt(parentData, this.collectionEntryIndex);
       }
 
       return undefined;
     }
 
-    if (!this.property) {
+    if (this.property == null) {
       return undefined;
     }
 
@@ -103,11 +139,37 @@ export class PropertyListItem extends ListItem<any> {
       return undefined;
     }
 
-    return getMapEntryAt(parentData, this.collectionEntryIndex)?.[0];
+    return getIndexedMapEntryAt(this.parent, this.collectionEntryIndex)?.[0];
+  }
+
+  get collectionEntryIndex(): number | undefined {
+    if (!this.setEntryIdentity) return this.entryIndex;
+    return this.setEntryIdentity.index;
+  }
+
+  get property() {
+    if (!this.setEntryIdentity) return this.propertyKey;
+    const index = this.collectionEntryIndex;
+    return index == null ? undefined : String(index);
+  }
+
+  get path(): string {
+    if (this.parent instanceof PropertyListItem) {
+      return this.collectionEntryKind
+        ? `${this.parent.path}[${this.collectionEntryIndex}]`
+        : `${this.parent.path}.${this.property}`;
+    }
+    return this.propertyPath;
+  }
+
+  get order() {
+    return this.setEntryIdentity
+      ? (this.collectionEntryIndex ?? this.itemOrder)
+      : this.itemOrder;
   }
 
   get descriptor() {
-    if (!this.property) {
+    if (this.property == null) {
       return null;
     }
 
@@ -127,241 +189,33 @@ export class PropertyListItem extends ListItem<any> {
 
   get stringifiedDataType() {
     if (this.isInaccessible) {
-      return '[object Inaccessible]'
+      return '[object Inaccessible]';
     }
     return Object.prototype.toString.call(this.data);
   }
 
   get instanceClassName(): string {
-    return this.getInstanceClassName(this.data);
+    return getPropertyInstanceClassName(this.data);
   }
-
-  private getInstanceClassName(data: any): string {
-    if (this.isInaccessible || isInaccessible(data)) {
-      return '<Inaccessible>';
-    }
-
-    const constructorName = getConstructorName(data);
-    if (constructorName) {
-      return constructorName;
-    }
-
-    const match = /^\[object (.+)\]$/.exec(
-      data == null ? '[object Object]' : Object.prototype.toString.call(data),
-    );
-    if (match?.[1] && match[1] !== 'Object') {
-      return match[1];
-    }
-
-    return 'Object';
-  }
-
   get isInaccessibleDisplay() {
     return super.isInaccessible;
   }
-
   get type() {
-    if (this.getPreview) {
-      return 'primitive';
-    }
-
-    if (this.collectionEntryKind === 'map') {
-      return 'map-entry';
-    }
-
-    if (this.collectionEntryKind === 'set') {
-      return 'set-entry';
-    }
-
-    return this.detectValueType(this.data);
+    if (this.getPreview) return 'primitive';
+    if (this.collectionEntryKind)
+      return `${this.collectionEntryKind}-entry` as const;
+    return detectPropertyValueType(this.data);
   }
-
   get nestedValueType() {
-    return this.detectValueType(this.data);
+    return detectPropertyValueType(this.data);
   }
-
-  private detectValueType(data: any) {
-    if (this.isInaccessible) {
-      return 'primitive';
-    }
-
-    if (Array.isArray(data)) {
-      return 'array';
-    }
-
-    if (typeof data === 'function') {
-      return 'function';
-    }
-
-    if (data && typeof data === 'object') {
-      if (this.getInstanceClassName(data) !== 'Object') {
-        return 'instance';
-      }
-
-      return 'object';
-    }
-
-    return 'primitive';
-  }
-
   get children(): PropertyListItem[] {
-    if (this.collectionEntryKind != null) {
-      return sortPropertyListItems(
-        this.getChildrenForNestedValue(this.data),
-        this.devtools.sortPropertiesBy,
-      );
-    }
-
-    let listItems: PropertyListItem[] = [];
-
-    if (this.type === 'array') {
-      listItems = this.getChildrenForNestedValue(this.data);
-    } else if (this.type === 'function') {
-      listItems = Object.keys(this.data).map((property, order) => {
-        return PropertyListItem.create(
-          this.devtools,
-          property,
-          `${this.path}.${property}`,
-          order,
-          this,
-        );
-      });
-    } else if (this.type === 'instance' || this.type === 'object') {
-      const datePreviewItems = createDatePreviewChildren(
-        this.devtools,
-        this,
-        this.path,
-        this.data,
-      );
-      const entryItems = this.getCollectionEntryChildren();
-      const memberItems = sortPropertyListItems(
-        getAllKeys(this.data).map((property, order) => {
-          return PropertyListItem.create(
-            this.devtools,
-            property,
-            `${this.path}.${property}`,
-            order + datePreviewItems.length + entryItems.length,
-            this,
-          );
-        }),
-        this.devtools.sortPropertiesBy,
-      );
-
-      return [...datePreviewItems, ...entryItems, ...memberItems];
-    }
-
-    return sortPropertyListItems(listItems, this.devtools.sortPropertiesBy);
-  }
-
-  private getCollectionEntryChildren(): PropertyListItem[] {
-    const data = this.data;
-    const collectionKind = getCollectionKind(data);
-
-    if (collectionKind === 'map') {
-      const items: PropertyListItem[] = [];
-      let index = 0;
-
-      for (const _ of data.entries()) {
-        items.push(
-          PropertyListItem.create(
-            this.devtools,
-            String(index),
-            `${this.path}[${index}]`,
-            index,
-            this,
-            {
-              collectionEntryKind: 'map',
-              collectionEntryIndex: index,
-            },
-          ),
-        );
-        index++;
-      }
-
-      return items;
-    }
-
-    if (collectionKind === 'set') {
-      const items: PropertyListItem[] = [];
-      let index = 0;
-
-      for (const _ of data.values()) {
-        items.push(
-          PropertyListItem.create(
-            this.devtools,
-            String(index),
-            `${this.path}[${index}]`,
-            index,
-            this,
-            {
-              collectionEntryKind: 'set',
-              collectionEntryIndex: index,
-            },
-          ),
-        );
-        index++;
-      }
-
-      return items;
-    }
-
-    return [];
-  }
-
-  private getChildrenForNestedValue(data: any): PropertyListItem[] {
-    if (this.isInaccessible || isInaccessible(data)) {
-      return [];
-    }
-
-    if (Array.isArray(data)) {
-      const listItems = Object.keys(data).map((property, order) =>
-        PropertyListItem.create(
-          this.devtools,
-          property,
-          `${this.path}.${property}`,
-          order,
-          this,
-        ),
-      );
-
-      listItems.push(
-        PropertyListItem.create(
-          this.devtools,
-          'length',
-          `${this.path}.length`,
-          listItems.length,
-          this,
-        ),
-      );
-
-      return listItems;
-    }
-
-    if (typeof data === 'function') {
-      return Object.keys(data).map((property, order) => {
-        return PropertyListItem.create(
-          this.devtools,
-          property,
-          `${this.path}.${property}`,
-          order,
-          this,
-        );
-      });
-    }
-
-    if (data && typeof data === 'object') {
-      return getAllKeys(data).map((property, order) => {
-        return PropertyListItem.create(
-          this.devtools,
-          property,
-          `${this.path}.${property}`,
-          order,
-          this,
-        );
-      });
-    }
-
-    return [];
+    return createPropertyChildren(
+      this,
+      this.path,
+      this.inspector.settings.sortPropertiesBy,
+      this.nestedValueType,
+    );
   }
 
   get extraContent() {
@@ -391,7 +245,7 @@ export class PropertyListItem extends ListItem<any> {
     switch (this.type) {
       case 'array':
         return new MetaListItem(
-          this.devtools,
+          this.inspector,
           `${this.key}/closing-tag`,
           ']',
           this.depth,
@@ -401,7 +255,7 @@ export class PropertyListItem extends ListItem<any> {
       case 'map-entry':
       case 'set-entry':
         return new MetaListItem(
-          this.devtools,
+          this.inspector,
           `${this.key}/closing-tag`,
           '}',
           this.depth,
@@ -415,39 +269,13 @@ export class PropertyListItem extends ListItem<any> {
     return this.propertyClosingTag;
   }
 
-  get expandedChildren(): ListItem<any>[] {
-    if (!this.isExpanded || !this.isExpandable) {
-      return [];
-    }
-
-    const result: ListItem<any>[] = [];
-
-    let stackIndex = 0;
-    const stack: ListItem<any>[] = this.children;
-
-    while (true) {
-      const child = stack[stackIndex++];
-
-      if (!child) {
-        break;
-      }
-
-      result.push(child, ...child.expandedChildren);
-
-      for (const trailing of child.trailingItems) {
-        result.push(...trailing.expandedChildrenWithSelf);
-      }
-    }
-
-    if (this.closingItem) {
-      result.push(this.closingItem);
-    }
-
-    return result;
-  }
-
   get depth() {
-    return this.parent.depth + 1;
+    const grouped =
+      this.parent instanceof VMListItem &&
+      this.parent.groupsBaseProperties &&
+      this.property != null &&
+      getViewModelBaseKeys(this.parent.data).has(this.property);
+    return this.parent.depth + (grouped ? 2 : 1);
   }
 
   get searchData() {
@@ -467,10 +295,22 @@ export class PropertyListItem extends ListItem<any> {
     };
   }
 
-  private failedStringify = false;
-
   get isCopiable() {
-    return this.type !== 'instance' && !this.failedStringify;
+    return this.type !== 'instance' && !this.isInaccessible;
+  }
+
+  private async copyValue() {
+    try {
+      const value =
+        this.nestedValueType === 'object' || this.nestedValueType === 'array'
+          ? JSON.stringify(this.data, null, 2)
+          : this.stringifiedData;
+      await navigator.clipboard.writeText(value);
+    } catch (error) {
+      this.inspector.notifications.push({
+        title: `Failed to copy "${this.property}": ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
   }
 
   get stringifiedData() {
@@ -484,9 +324,6 @@ export class PropertyListItem extends ListItem<any> {
         try {
           return JSON.stringify(this.data, null, 2);
         } catch (_) {
-          runInAction(() => {
-            this.failedStringify = true;
-          });
           return super.stringifiedData;
         }
       }
@@ -508,27 +345,21 @@ export class PropertyListItem extends ListItem<any> {
 
     if (this.editor.isEditMode) {
       operations.push(
-        this.dataType === 'function'
+        this.editor.isFunctionCall
           ? {
               title: 'Call function',
               icon: Play,
-              action: () => {
-                this.editor.callFunction();
-              },
+              action: this.editor.callFunction,
             }
           : {
               title: 'Apply',
               icon: Check,
-              action: () => {
-                this.editor.applyEdit();
-              },
+              action: this.editor.applyEdit,
             },
         {
           title: 'Cancel',
           icon: Xmark,
-          action: () => {
-            this.editor.cancelEdit();
-          },
+          action: this.editor.cancelEdit,
         },
       );
 
@@ -539,19 +370,14 @@ export class PropertyListItem extends ListItem<any> {
       operations.push({
         title: 'Call',
         icon: Play,
-        action: () => {
-          this.editor.editContent = '';
-          this.editor.isEditMode = true;
-        },
+        action: this.editor.startFunctionCall,
       });
     } else {
       if (this.dataType === 'boolean' && this.editor.isEditable) {
         operations.push({
           title: 'Toggle',
           icon: ToggleOn,
-          action: () => {
-            this.editor.toggleBoolean();
-          },
+          action: this.editor.toggleBoolean,
         });
       }
 
@@ -559,18 +385,16 @@ export class PropertyListItem extends ListItem<any> {
         operations.push({
           title: 'Edit',
           icon: Pencil,
-          action: () => {
-            this.editor.startEdit();
-          },
+          action: this.editor.startEdit,
         });
       }
     }
 
-    if (this.type !== 'instance' && !this.failedStringify) {
+    if (this.isCopiable) {
       operations.push({
         title: 'Copy',
         icon: Copy,
-        action: () => navigator.clipboard.writeText(this.stringifiedData),
+        action: () => this.copyValue(),
       });
     }
 
@@ -591,21 +415,24 @@ export class PropertyListItem extends ListItem<any> {
     return [...operations, ...super.operations];
   }
 
-  handleWatchClick() {
-    if (this.isWatching) {
-      this.isWatching = false;
-      this.watcher.stop();
-      this.devtools.removeWatchedPropertyKey(this.key);
+  handleClick = (event: MouseEvent<HTMLElement>) => {
+    if (
+      (event.target as HTMLElement).closest(
+        '[data-list-item-operations-wrapper]',
+      )
+    )
       return;
-    }
+    this.toggleExpand();
+  };
 
-    this.isWatching = true;
-    this.watcher.start(this);
-    this.devtools.addWatchedPropertyKey(this.key);
+  destroy() {
+    this.watch.destroy();
   }
-
+  handleWatchClick() {
+    this.watch.toggle();
+  }
   clearWatchHistory() {
-    this.watchHistory.length = 0;
+    this.watch.clear();
   }
 
   get trailingItems(): ListItem<any>[] {
@@ -630,41 +457,36 @@ export class PropertyListItem extends ListItem<any> {
   }
 
   protected constructor(
-    devtools: ViewModelDevtools,
-    public property: Maybe<string>,
-    public path: string,
-    public order: number,
+    inspector: DevtoolsInspector,
+    private propertyKey: Maybe<string>,
+    private propertyPath: string,
+    private itemOrder: number,
     private parent: ListItem<any>,
     public collectionEntryKind?: CollectionKind,
-    public collectionEntryIndex?: number,
+    private entryIndex?: number,
     public getPreview?: () => unknown,
+    public readonly setEntryIdentity?: SetEntryIdentity,
   ) {
-    super(devtools, PropertyListItem.createKey(parent, property), undefined);
+    super(
+      inspector,
+      PropertyListItem.createKey(parent, propertyKey, setEntryIdentity),
+      undefined,
+    );
 
-    computed(this, 'type');
-    computed(this, 'searchData');
-    computed(this, 'propertyClosingTag');
-    computed(this, 'dataType');
-    computed(this, 'stringifiedDataType');
-    computed(this, 'instanceClassName');
-    computed(this, 'nestedValueType');
-    computed(this, 'mapEntryKey');
-    computed(this, 'isInaccessibleDisplay');
-    computed(this, 'extraContent');
-    observable.ref(this, 'failedStringify');
-    observable(this, 'isWatching');
-    observable.shallow(this, 'watchHistory');
-    action(this, 'handleWatchClick');
-    action(this, 'clearWatchHistory');
-    makeObservable(this);
+    applyObservable(this, annotations);
   }
 
-  static createKey(parent: ListItem<any>, property: Maybe<string>) {
+  static createKey(
+    parent: ListItem<any>,
+    property: Maybe<string>,
+    identity?: SetEntryIdentity,
+  ) {
+    if (identity) return `${parent.key}/set-entry/${identity.id}`;
     return `${parent.key}-${property}`;
   }
 
   static create(
-    devtools: ViewModelDevtools,
+    inspector: DevtoolsInspector,
     property: Maybe<string>,
     path: string,
     order: number,
@@ -673,32 +495,32 @@ export class PropertyListItem extends ListItem<any> {
       collectionEntryKind?: CollectionKind;
       collectionEntryIndex?: number;
       getPreview?: () => unknown;
+      setEntryIdentity?: SetEntryIdentity;
     },
   ) {
-    const cache = parent.cache ?? devtools.anyCache;
-    const key = `${PropertyListItem.createKey(parent, property)}/list-item`;
+    const cache = parent.cache;
+    const key = `${PropertyListItem.createKey(parent, property, options?.setEntryIdentity)}/list-item`;
 
-    let item: Maybe<PropertyListItem> = cache.get(key);
-
-    if (!item) {
-      item = new PropertyListItem(
-        devtools,
-        property,
-        path,
-        order,
-        parent,
-        options?.collectionEntryKind,
-        options?.collectionEntryIndex,
-        options?.getPreview,
-      );
-      cache.set(key, item);
-
-      if (devtools.watchedPropertyKeys.includes(item.key)) {
-        const restoreItem = item;
-        setTimeout(() => restoreItem.handleWatchClick(), 0);
-      }
-    }
-
+    const cached = cache.get(key);
+    if (
+      cached instanceof PropertyListItem &&
+      cached.parentListItem.data === parent.data
+    )
+      return cached;
+    if (cached instanceof PropertyListItem) cached.destroy();
+    const item = new PropertyListItem(
+      inspector,
+      property,
+      path,
+      order,
+      parent,
+      options?.collectionEntryKind,
+      options?.collectionEntryIndex,
+      options?.getPreview,
+      options?.setEntryIdentity,
+    );
+    cache.set(key, item);
+    item.watch.restore();
     return item;
   }
 }

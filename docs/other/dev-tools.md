@@ -6,12 +6,29 @@
 
 A standalone devtools panel for inspecting and debugging your `ViewModel` instances in real time.
 
-![DevTools screenshot 1](/devtools-screen-1.png)
-![DevTools screenshot 2](/devtools-screen-2.png)  
+Open the floating **ViewModels** button on this site (or press `Ctrl+F12`) to try a live demo with 13 real ViewModels. Inspect parent/child models, edit the counter and try property-path search.
 
-Source: [js2me/mobx-view-model-devtools](https://github.com/js2me/mobx-view-model-devtools)
+### Connected ViewModels
+
+The inspector shows real parent/child ViewModels, observable state, computed values and methods.
+
+![DevTools inspecting the documentation ViewModel hierarchy in the compact glass panel](/devtools-screen-1.png)
+
+### Search and change history
+
+Find a model by its ID or property path, edit values and watch their changes.
+
+![DevTools searching the counter ViewModel and showing the watch history for its count](/devtools-screen-2.png)  
+
+Source: [mobx-view-model/packages/devtools](https://github.com/js2me/mobx-view-model/tree/master/packages/devtools)
 
 ---
+
+## Core compatibility
+
+The standalone script auto-discovers stores from the tested core versions **8.10.1, 9.3.16, 10.2.2 and 11.x**, in either script load order. It also supports an isolated MobX runtime in the application.
+
+For early **8.0.0**, which has no global store-creation hook, explicitly call `ViewModelDevtools.connect(viewModelStore)` as shown in [Option 3](#option-3-package-dependency). Both the oldest and latest core 8 releases are covered by browser and TypeScript compatibility checks.
 
 ## Installation
 
@@ -42,7 +59,7 @@ Use this approach when you need finer control over when the script is loaded (e.
 </script>
 ```
 
-### Option 3 — package dependency
+### Option 3 — package dependency {#option-3-package-dependency}
 
 Install the devtools package with your package manager:
 

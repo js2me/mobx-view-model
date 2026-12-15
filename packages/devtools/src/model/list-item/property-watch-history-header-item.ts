@@ -1,8 +1,11 @@
-import { computed, makeObservable } from 'mobx';
-import type { Maybe } from 'yummies/types';
-import type { ViewModelDevtools } from '../view-model-devtools';
+import * as annotation from 'yummies/mobx';
+import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
+import type { DevtoolsInspector } from '../devtools-inspector';
 import { ListItem } from './list-item';
 import type { PropertyListItem } from './property-list-item';
+
+const annotations: ObservableAnnotationsArray<PropertyWatchHistoryHeaderListItem> =
+  [[annotation.computed, 'label']];
 
 export class PropertyWatchHistoryHeaderListItem extends ListItem<any> {
   get depth() {
@@ -14,22 +17,23 @@ export class PropertyWatchHistoryHeaderListItem extends ListItem<any> {
   }
 
   constructor(
-    devtools: ViewModelDevtools,
+    inspector: DevtoolsInspector,
     public parent: PropertyListItem,
   ) {
-    super(devtools, `${parent.key}-watch-header`, undefined);
+    super(inspector, `${parent.key}-watch-header`, undefined);
 
-    computed(this, 'label');
-    makeObservable(this);
+    applyObservable(this, annotations);
   }
 
   static create(parent: PropertyListItem) {
     const cache = parent.cache;
     const key = `${parent.key}-watch-header/list-item`;
-    let item: Maybe<PropertyWatchHistoryHeaderListItem> = cache.get(key);
+    const cached = cache.get(key);
+    let item =
+      cached instanceof PropertyWatchHistoryHeaderListItem ? cached : undefined;
 
     if (!item) {
-      item = new PropertyWatchHistoryHeaderListItem(parent.devtools, parent);
+      item = new PropertyWatchHistoryHeaderListItem(parent.inspector, parent);
       cache.set(key, item);
     }
 
