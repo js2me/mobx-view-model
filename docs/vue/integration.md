@@ -8,16 +8,19 @@ slug: /vue/integration
 
 # Integration with Vue
 
-Integration consists of **2–3 steps**.
+Install the bindings with Vue 3.5+ and MobX 6.12.4+ or 7.
+
+```sh
+pnpm add mobx-view-model mobx-view-model-vue mobx vue
+```
 
 ## 1. Connect ViewModel with View
 
-Your [ViewModel](/api/view-models/interface) should be connected to a Vue component.  
-To achieve this you can use:
+Choose how the component creates its [ViewModel](/api/view-models/interface).
 
 - [`withViewModel()`](/vue/api/with-view-model) — recommended way
 - [`withPropsViewModel()`](/vue/api/with-props-view-model) — all props become the model payload
-- [`useCreateViewModel()`](/vue/api/use-create-view-model) — simplest way, often more performant
+- [`useCreateViewModel()`](/vue/api/use-create-view-model) — create a model in Vue setup
 
 ## 2. Render in the Vue tree
 
@@ -53,12 +56,12 @@ You can also pass a separate view component as the second argument; the wrapper 
 
 ### Using [`useCreateViewModel()`](/vue/api/use-create-view-model)
 
-Call the composable inside `setup` (or `<script setup>`) and use the returned model in your template or render function. Wrap the view in [`observer()`](/vue/api/with-view-model#observer-wrapper) from `mobx-view-model-vue` when you read MobX observables, or rely on `withViewModel`, which applies `observer` to the inner view by default.
+Call the composable inside `setup` or `<script setup>`. For a static field like the model ID, a template can use the model directly.
 
 ```vue
 <script setup lang="ts">
 import { ViewModelBase } from 'mobx-view-model';
-import { observer, useCreateViewModel } from 'mobx-view-model-vue';
+import { useCreateViewModel } from 'mobx-view-model-vue';
 
 class YourComponentVM extends ViewModelBase {}
 
@@ -70,9 +73,7 @@ const model = useCreateViewModel(YourComponentVM);
 </template>
 ```
 
-`<script setup>` alone does **not** subscribe to MobX observables on the template. If the view reads **observable** view-model state, wrap the component with `observer()` (e.g. move logic into a child component wrapped by `observer`, or use [`withViewModel`](/vue/api/with-view-model), which wraps the inner view by default).
-
-For render-function components, use `observer(defineComponent({ ... }))` so MobX-driven updates trigger re-renders.
+For observable state, wrap the component with [`observer()`](/vue/api/observer) or use [`withViewModel`](/vue/api/with-view-model), which observes the view automatically.
 
 ## 3. _[Optional]_ Use [ViewModelStore](/api/view-model-store/interface)
 
@@ -104,17 +105,16 @@ As in Solid, [`mount()`](/api/view-models/interface#mount-void-promise-void) sta
 
 :::
 
-::: warning Do not call [`mount()`](/api/view-models/interface#mount-void-promise-void) or [`unmount()`](/api/view-models/interface#unmount-void-promise-void) manually
+::: warning Lifecycle ownership
 
-For component-owned models, these methods are managed by [`useCreateViewModel()`](/vue/api/use-create-view-model) and the HOCs that use it.
+[`useCreateViewModel()`](/vue/api/use-create-view-model) and the components that use it manage mounting and cleanup. Avoid calling these methods a second time.
 
-Models created manually with `store.define()` or `store.create()` need explicit lifecycle handling: `await model.mount()`, followed by `store.unmount(model)` when their owner is disposed. The store does not automatically mount a manually created model.
+For models you own manually, call `await model.mount?.()` and choose cleanup according to how you obtained the model.
+
+- `store.define(config)` registers or reuses a model. Call `store.unmount(model)` when its last owner releases it.
+- `store.create(config)` returns an unregistered instance. Call `model.unmount?.()` directly. Passing that instance to `store.unmount` can remove a different registered model with the same ID.
 
 :::
-
-Install `mobx-view-model`, `mobx-view-model-vue`, `mobx`, and `vue` (3.5 or newer).
-
-String lookup arguments are model IDs. For a class lookup, pass the constructor: `useViewModel(YourComponentVM)`.
 
 ## Shared API with Solid
 

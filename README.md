@@ -15,9 +15,9 @@
 [bundle-size-image]: https://deno.bundlejs.com/badge?q=mobx-view-model
 
 
-⚡ Clean MVVM for React + MobX | Powerful ViewModels made simple ⚡  
+⚡ MVVM for React, Solid and Vue with MobX ⚡
 
-Library for integration [MVVM](https://en.wikipedia.org/wiki/Model%E2%80%93view%E2%80%93viewmodel) pattern with [MobX](https://mobx.js.org/README.html) and [React](https://react.dev/).  
+Build [MVVM](https://en.wikipedia.org/wiki/Model%E2%80%93view%E2%80%93viewmodel) applications with [MobX](https://mobx.js.org/README.html) and the bindings for [React](https://js2me.github.io/mobx-view-model/react/integration), [Solid](https://js2me.github.io/mobx-view-model/solid/integration) or [Vue](https://js2me.github.io/mobx-view-model/vue/integration).
 
 ## [Read the docs →](https://js2me.github.io/mobx-view-model/)  
 

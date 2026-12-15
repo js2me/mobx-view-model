@@ -20,6 +20,6 @@ export const User = withPropsViewModel(UserVM, ({ model, userId }) =>
 </template>
 ```
 
-Every update creates a fresh shallow payload snapshot. The existing model instance remains connected to the store. Simple models implementing `setPayload` work too.
+Adding, replacing or removing a top-level prop sends a fresh shallow payload to `setPayload` on the same model. This also works for simple models. To signal a change inside a nested object, replace that prop with a new object.
 
 The optional third argument accepts the same configuration as `withViewModel`, except `getPayload`. The resulting component supports `.connect(anchor)` and typed `useViewModel(User)` lookup.

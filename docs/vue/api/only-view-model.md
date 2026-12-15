@@ -1,14 +1,12 @@
 # `OnlyViewModel`
 
-Component that creates an instance of the given [`ViewModel`](/api/view-models/interface) class and renders nothing, or renders the default **scoped slot** with `{ model }`.
-
-`ViewModelSimple` uses the same store creation and cleanup path as `ViewModelBase`.
+Creates a [`ViewModel`](/api/view-models/interface) and renders its children when the model is mounted. The default scoped slot receives `{ model }`. You can also pass a `children(model)` render function or omit the content entirely.
 
 ## Props
 
 - `model` — class constructor (required)
-- `payload` — optional (required at the type level when the VM payload is not partial)
-- `config` — optional [`UseCreateViewModelConfig`](/vue/api/use-create-view-model#usecreateviewmodelconfig)
+- `payload` — required by TypeScript for models with required fields. For models with optional fields, an omitted payload defaults to an empty object.
+- `config` — optional [`UseCreateViewModelConfig`](/vue/api/use-create-view-model#configuration)
 
 ## Example
 
