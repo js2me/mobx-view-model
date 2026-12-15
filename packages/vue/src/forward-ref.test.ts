@@ -1,3 +1,4 @@
+import { observable, runInAction } from 'mobx';
 import { ViewModelBase, ViewModelStoreBase } from 'mobx-view-model';
 import { expect, it, vi } from 'vitest';
 import {
@@ -86,6 +87,46 @@ it('binds a callback only to the chosen node, including with processRender', () 
   expect(callback.mock.calls.at(-1)?.[0]).toBeNull();
 });
 
+it('keeps a stable callback through model and prop updates until the caller replaces it', async () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  const replace = ref(false);
+  const label = ref('first');
+  const suffix = observable.box('!');
+  const refs: unknown[] = [];
+  const Field = withPropsViewModel(
+    InputVM,
+    ({ model, ref }) => {
+      refs.push(ref);
+      return h('input', { ref, value: model.payload.label + suffix.get() });
+    },
+    { forwardRef: true },
+  );
+  const result = mount(() =>
+    h(Field, { label: label.value, ref: replace.value ? second : first }),
+  );
+  try {
+    const input = result.el.querySelector('input');
+    runInAction(() => suffix.set('?'));
+    await nextTick();
+    expect(input?.value).toBe('first?');
+    label.value = 'next';
+    await nextTick();
+    expect(input?.value).toBe('next?');
+    expect(first).toHaveBeenCalled();
+    expect(first.mock.calls.every(([node]) => node === input)).toBe(true);
+    expect(new Set(refs).size).toBe(1);
+
+    replace.value = true;
+    await nextTick();
+    expect(refs.at(-1)).not.toBe(refs[0]);
+    expect(second.mock.calls.at(-1)?.[0]).toBe(input);
+  } finally {
+    result.unmount();
+  }
+  expect(second.mock.calls.at(-1)?.[0]).toBeNull();
+});
+
 it('forwards a named template ref to the declaring component', () => {
   let input!: ReturnType<typeof useTemplateRef<HTMLInputElement>>;
   const Field = withViewModel(
@@ -137,6 +178,29 @@ it('preserves the refs of the declaring component for a forwarded callback', () 
   }
   expect(callback.mock.calls.at(-1)?.[0]).toBeNull();
   expect(callback.mock.calls.at(-1)?.[1]).toBe(callback.mock.calls[0][1]);
+});
+
+it('keeps separate refs for parents sharing one callback', () => {
+  const shared = vi.fn();
+  const Field = withPropsViewModel(InputVM, ({ ref }) => h('input', { ref }), {
+    forwardRef: true,
+  });
+  const Parent = defineComponent({
+    setup: () => () =>
+      h('section', [
+        h(Field, { label: 'name', ref: shared }),
+        h('span', { ref: 'sibling' }),
+      ]),
+  });
+  const result = mount(() => h('main', [h(Parent), h(Parent)]));
+  try {
+    expect(shared).toHaveBeenCalledTimes(2);
+    for (const [input, refs] of shared.mock.calls) {
+      expect(refs.sibling).toBe(input.nextElementSibling);
+    }
+  } finally {
+    result.unmount();
+  }
 });
 
 it('lets a render function compose a callback ref with a local ref', () => {

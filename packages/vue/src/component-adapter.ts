@@ -4,6 +4,7 @@ import type {
   ComponentInternalInstance,
   ComponentOptions,
   FunctionalComponent,
+  Ref,
   SetupContext,
   VNode,
   VNodeRef,
@@ -100,6 +101,14 @@ export function takeForwardedRef() {
   return state.target;
 }
 
+// Vue creates fresh bindings for each vnode. The owner and the caller's
+// function stay stable, and neither should be kept alive by this cache.
+type CallbackRef = Exclude<VNodeRef, string | Ref>;
+const callbacksByOwner = new WeakMap<
+  ComponentInternalInstance,
+  WeakMap<CallbackRef, CallbackRef>
+>();
+
 function renderRef() {
   const binding = takeForwardedRef();
   if (!binding || Array.isArray(binding)) return binding;
@@ -107,14 +116,24 @@ function renderRef() {
   // A callback must stay callable for renderers that compose it with a local
   // ref. Route both the refs argument and Vue's error handling to its owner.
   if (typeof ref === 'function' && owner) {
+    let callbacks = callbacksByOwner.get(owner);
+    if (!callbacks) {
+      callbacks = new WeakMap();
+      callbacksByOwner.set(owner, callbacks);
+    }
+    const cached = callbacks.get(ref);
+    if (cached) return cached;
+
     // Vue initially shares an empty refs object. The child ref can fire
     // before Vue initializes the parent's own refs for its first vnode.
     if (owner.refs === getCurrentInstance()?.refs) owner.refs = {};
-    return (value: Parameters<typeof ref>[0]) =>
+    const callback: CallbackRef = (value) =>
       callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [
         value,
         owner.refs,
       ]);
+    callbacks.set(ref, callback);
+    return callback;
   }
   return isRef(ref) && !binding.k && !binding.f ? ref : binding;
 }
