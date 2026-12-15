@@ -1,5 +1,12 @@
 # mobx-view-model-solid
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [6dfec61]
+  - mobx-view-model@11.2.0
+
 ## 0.1.0
 
 ### Minor Changes
