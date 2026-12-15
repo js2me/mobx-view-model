@@ -1,6 +1,7 @@
 import { action, observable, untracked } from 'mobx';
 import type { ObservableAnnotationsArray } from 'yummies/mobx';
 import type { Class, Maybe } from 'yummies/types';
+import { _internals } from '../internals.js';
 import {
   applyObservable,
   mergeVMConfigs,
@@ -142,6 +143,16 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
         this.linkedAnchorVMClasses.set(anchor, VM);
       }
     });
+  }
+
+  /** @internal Undo links added by a failed setup, preserving prior or reassigned anchors. */
+  [_internals.prepareAnchorRollback](VM: Class<VMBase>, anchors: unknown[]) {
+    // A class can have links even when there are no instances to look up.
+    const fresh = anchors.filter((anchor) => !this.linkedAnchorVMClasses.has(anchor));
+    return () => {
+      const added = fresh.filter((anchor) => this.linkedAnchorVMClasses.get(anchor) === VM);
+      if (added.length) this.unlink(...added);
+    };
   }
 
   /**

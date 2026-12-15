@@ -48,6 +48,8 @@ If several components share a `ViewModelBase`, `this.props` follows the most rec
 
 When using a store, the store-generated ID takes precedence over a simple model's initial `id`, and a custom factory for a full model must use the ID in its creation config. Without a store, the composable preserves the ID supplied by the factory.
 
+`ViewModelStoreBase` makes component anchors available during `init` and `mount`. If setup throws synchronously, the Vue binding removes only the links it added. With a custom store that cannot roll back links, Vue registers anchors after synchronous setup succeeds and before the first render.
+
 `useCreateViewModel` manages the model lifecycle; `observer(Component)` makes a manually connected Vue view react to MobX state. `withViewModel` and `withPropsViewModel` do both automatically.
 
 ## Simple-model arguments

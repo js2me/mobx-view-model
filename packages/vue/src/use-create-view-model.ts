@@ -52,31 +52,48 @@ function initializeModel(
   reused: boolean,
 ) {
   const store = config.viewModels ?? null;
+  const { anchors } = config;
+  const rollback = anchors?.length
+    ? store?.[_internals.prepareAnchorRollback]?.(config.VM, anchors)
+    : undefined;
+  // Custom stores without rollback support publish links after setup.
+  const deferredLink =
+    store && anchors?.length && !rollback
+      ? () => store.link(config.VM, ...anchors)
+      : undefined;
   const simple = isViewModelSimple(model);
   const revision = simple ? registerModelRevision(model) : null;
   let previousProps: AnyObject | undefined;
   try {
     if (!reused) {
-      if (store) store.connect(model, config);
-      else model.init?.({ ...config, viewModels: undefined });
+      if (store) {
+        store.connect(
+          model,
+          deferredLink ? { ...config, anchors: undefined } : config,
+        );
+      } else {
+        model.init?.({ ...config, viewModels: undefined });
+      }
       if (!simple && config.props) previousProps = _internals.emptyObject;
     } else {
       if (!simple && config.props) {
         previousProps = model[_internals.setComponentProps]?.(config.props);
       }
-      if (config.anchors?.length) store?.link(config.VM, ...config.anchors);
+      if (!deferredLink && anchors?.length) store?.link(config.VM, ...anchors);
     }
 
     if (simple) model.parentViewModel = config.parentViewModel;
     // Newly constructed full models already received their payload.
     if (simple || reused) model.setPayload?.(config.payload);
     if (reused && revision) revision.value++;
-    useModelLifecycle(model, store, previousProps);
+    useModelLifecycle(model, store, previousProps, deferredLink);
   } catch (error) {
     // Vue may never run unmount hooks for a failed setup.
+    rollback?.();
     if (!reused) releaseModel(model, store);
-    else if (!simple && previousProps)
+    else if (!simple && previousProps) {
       model[_internals.setComponentProps]?.(previousProps);
+    }
     throw error;
   }
   return revision;

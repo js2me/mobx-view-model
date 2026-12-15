@@ -1,5 +1,5 @@
 import { computed } from 'mobx';
-import { ViewModelBase, ViewModelStoreBase } from 'mobx-view-model';
+import { _internals, ViewModelBase, ViewModelStoreBase } from 'mobx-view-model';
 import { expect, it, vi } from 'vitest';
 import { defineComponent, h, isVNode, nextTick, ref } from 'vue';
 import {
@@ -411,17 +411,28 @@ it('keeps the existing instance and its props when a new owner fails', () => {
     }
   }
   const store = new ViewModelStoreBase();
+  const existingAnchor = {};
+  const freshAnchor = {};
   const model = store.define({
     VM,
     id: 'existing',
     payload: {},
     props: { label: 'original' },
+    anchors: [existingAnchor],
   });
   model.mount();
   const Child = defineComponent({
     setup() {
       expect(() =>
-        useCreateViewModel(VM, {}, { id: 'existing', props: { label: 'new' } }),
+        useCreateViewModel(
+          VM,
+          {},
+          {
+            id: 'existing',
+            props: { label: 'new' },
+            anchors: [existingAnchor, freshAnchor],
+          },
+        ),
       ).toThrow('rejected');
       return () => null;
     },
@@ -437,6 +448,8 @@ it('keeps the existing instance and its props when a new owner fails', () => {
     expect(store.get(VM)).toBe(model);
     expect(model.label).toBe('original');
     expect(model.isMounted).toBe(true);
+    expect(store.get(existingAnchor)).toBe(model);
+    expect(store.get(freshAnchor)).toBeNull();
   } finally {
     store.unmount(model);
   }
@@ -535,10 +548,93 @@ it('skips departed props owners when restoring the original store props', async 
   expect(store.get(VM)).toBeNull();
 });
 
+it('keeps anchors visible during init and mount, before the first render', () => {
+  const store = new ViewModelStoreBase();
+  const anchor = defineComponent({ render: () => null });
+  const seen = vi.fn();
+  class VM extends ViewModelBase {
+    init(config: { anchors?: unknown[] }) {
+      seen(
+        'init',
+        config.anchors?.includes(anchor),
+        store.get(anchor) === this,
+      );
+    }
+    protected willMount() {
+      seen('mount', store.get(Page) === this);
+    }
+  }
+  const Page = withViewModel(VM, () => null).connect(anchor);
+  const result = mount(
+    defineComponent({
+      setup: () => () => h(ViewModelsProvider, { value: store }, () => h(Page)),
+    }),
+  );
+  try {
+    expect(seen.mock.calls).toEqual([
+      ['init', true, true],
+      ['mount', true],
+    ]);
+    expect(store.get(Page)).toBe(store.get(anchor));
+  } finally {
+    result.unmount();
+  }
+});
+
+it('publishes anchors only after successful setup in stores without rollback support', () => {
+  const store = new ViewModelStoreBase();
+  Object.defineProperty(store, _internals.prepareAnchorRollback, {
+    value: undefined,
+  });
+  const anchor = {};
+  const rejected = {};
+  const link = store.link.bind(store);
+  vi.spyOn(store, 'link').mockImplementation((VM, ...anchors) => {
+    if (anchors.includes(rejected)) throw new Error('rejected anchor');
+    link(VM, ...anchors);
+  });
+  class Failed extends ViewModelBase {
+    protected willMount(): never {
+      throw new Error('failed mount');
+    }
+  }
+  class Rejected extends ViewModelBase {}
+  class Next extends ViewModelBase {}
+  const Child = defineComponent({
+    setup() {
+      expect(() =>
+        useCreateViewModel(Failed, {}, { anchors: [anchor] }),
+      ).toThrow('failed mount');
+      expect(() =>
+        useCreateViewModel(Rejected, {}, { anchors: [rejected] }),
+      ).toThrow('rejected anchor');
+      expect(store.get(Rejected)).toBeNull();
+      const next = useCreateViewModel(Next, {}, { anchors: [anchor] });
+      expect(store.get(anchor)).toBe(next);
+      return () => null;
+    },
+  });
+  const result = mount(
+    defineComponent({
+      setup: () => () =>
+        h(ViewModelsProvider, { value: store }, () => h(Child)),
+    }),
+  );
+  result.unmount();
+  expect(store.get(Failed)).toBeNull();
+  expect(store.get(Next)).toBeNull();
+});
+
 it.each(['init', 'setPayload', 'mount'] as const)(
   'releases a new store registration when %s throws during setup',
   (phase) => {
     const store = new ViewModelStoreBase();
+    const reserved = {};
+    const fresh = {};
+    class Reserved extends ViewModelBase {}
+    class Next extends ViewModelBase {}
+    // A linked class can exist before it has any live model instances.
+    store.link(Reserved, reserved);
     const error = new Error(phase);
     const dispose = vi.fn();
     class Simple {
@@ -565,6 +661,7 @@ it.each(['init', 'setPayload', 'mount'] as const)(
               VM: Simple,
               id: 'failed',
               payload: { value: 1 },
+              anchors: [reserved, fresh],
             },
           ),
         ).toThrow(error);
@@ -580,6 +677,21 @@ it.each(['init', 'setPayload', 'mount'] as const)(
     try {
       expect(store.get('failed')).toBeNull();
       expect(store.getIds(Simple)).toEqual([]);
+      const next = store.define({
+        VM: Next,
+        id: 'next',
+        payload: {},
+        anchors: [reserved, fresh],
+      });
+      const original = store.define({
+        VM: Reserved,
+        id: 'original',
+        payload: {},
+      });
+      expect(store.get(fresh)).toBe(next);
+      expect(store.get(reserved)).toBe(original);
+      store.unmount(next);
+      store.unmount(original);
     } finally {
       result.unmount();
     }

@@ -28,17 +28,21 @@ const acquireModel = (
   store: ViewModelStore,
   model: Model,
   previousProps?: AnyObject,
+  linkAnchors?: () => void,
 ) => {
   let models = stores.get(store);
   if (!models) {
     models = new WeakMap();
     stores.set(store, models);
   }
-  let ownership = models.get(model);
-  if (!ownership) {
-    ownership = { users: 0, bindings: [], mounted: mountModel(model) };
-    models.set(model, ownership);
-  }
+  const ownership: Ownership = models.get(model) ?? {
+    users: 0,
+    bindings: [],
+    mounted: mountModel(model),
+  };
+  // A custom store can reject a link. Commit ownership only after it succeeds.
+  linkAnchors?.();
+  models.set(model, ownership);
   ownership.users++;
   const binding = previousProps && { previous: previousProps };
   const { bindings } = ownership;
@@ -67,9 +71,10 @@ export const useModelLifecycle = (
   model: Model,
   store: ViewModelStore | null,
   previousProps?: AnyObject,
+  linkAnchors?: () => void,
 ) => {
   const owner = store
-    ? acquireModel(store, model, previousProps)
+    ? acquireModel(store, model, previousProps, linkAnchors)
     : {
         mounted: mountModel(model),
         release: () => {
