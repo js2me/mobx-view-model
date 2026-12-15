@@ -82,7 +82,9 @@ export function acquireVm(vm: VmInstance, store: ViewModelStore | null, pendingO
   return true;
 }
 
-export function registerUnconfirmed(vm: VmInstance, owner: object): void {
-  retainVm(vm, null);
+/** A factory may return a shared instance. Only its first owner may initialize it. */
+export function registerUnconfirmed(vm: VmInstance, owner: object): boolean {
+  const ownership = retainVm(vm, null);
   pendingOwners.register(owner, vm, owner);
+  return ownership.count === 1;
 }

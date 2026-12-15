@@ -77,28 +77,34 @@ test('a throwing mount releases the store entry and aborts its signal', () => {
   expect(aborted).toHaveBeenCalledTimes(1);
 });
 
-test('a suspended sibling cannot change the first staged payload before mount', () => {
+test.each(['store', 'factory'])('a suspended sibling cannot change a shared %s VM before mount', source => {
   const store = new ViewModelStoreBase();
   const mounted = vi.fn();
+  const init = vi.fn();
   class Plain {
     value = '';
+    init = init;
     setPayload(payload: Payload) { this.value = payload.value; }
     mount() { mounted(this.value); }
   }
+  const singleton = new Plain();
+  const factory = source === 'factory' ? () => singleton : undefined;
   const pending = new Promise<void>(() => {});
   const Consumer = ({ value }: Payload) => {
-    const model = useCreateViewModel(Plain, { value }, { VM: Plain, id: 'same', payload: { value } });
+    const model = useCreateViewModel(Plain, { value }, { VM: Plain, id: 'same', payload: { value }, factory });
     if (value === 'pending') throw pending;
     return <span>{model.value}</span>;
   };
-  render(
-    <ViewModelsProvider value={store}>
+  const tree = (
+    <>
       <Consumer value="committed" />
       <Suspense fallback={null}><Consumer value="pending" /></Suspense>
-    </ViewModelsProvider>,
+    </>
   );
+  render(factory ? tree : <ViewModelsProvider value={store}>{tree}</ViewModelsProvider>);
   expect(mounted.mock.calls).toEqual([['committed']]);
-  expect(store.get<Plain>('same')?.value).toBe('committed');
+  expect(init).toHaveBeenCalledTimes(1);
+  expect((factory ? singleton : store.get<Plain>('same'))?.value).toBe('committed');
 });
 
 test('a shared simple VM starts work once and stops when the last owner leaves', () => {

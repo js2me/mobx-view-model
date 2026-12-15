@@ -184,77 +184,61 @@ export function useViewModelState(
   refresh?: [number, () => void],
 ) {
   const parentViewModel = useContext(ActiveViewModelContext);
-  const cache = useRef<Cache>(null!);
-  let state = cache.current;
+  const cache = useRef<Cache | null>(null);
   const reactId = useId();
 
-  // The VM and store belong to this fiber until unmount. Only commit may
-  // revive a detached VM: a render can still be discarded by React.
-  if (!state) {
+  // Keep the model and store for the lifetime of this fiber. The action also
+  // prevents an observer from subscribing to its own pending store entry.
+  const state: Cache = cache.current ??= runInAction((): Cache => {
     const isClient = _internals.isClient;
     const isSSR = viewModelsConfig.mode === 'ssr';
+    const config: ViewModelCreateConfig<any> = {
+      ...rawCfg,
+      id: rawCfg?.id ?? (isProd ? reactId : `${reactId}:${VM.name}`),
+      payload,
+      data: undefined,
+      VM,
+      viewModels,
+      parentViewModel,
+      ctx: rawCfg?.ctx ?? emptyObject,
+      props: props ?? rawCfg?.props,
+    };
+    const resource = viewModels?.resource ?? viewModelsConfig.resource;
     let bindAfterCommit = false;
-    let config!: ViewModelCreateConfig<any>;
-    const model: VmInstance = runInAction(() => {
-      config = {
-        ...rawCfg,
-        id: rawCfg?.id ?? (isProd ? reactId : `${reactId}:${VM.name}`),
-        payload,
-        data: undefined,
-        VM,
-        viewModels,
-        parentViewModel,
-        ctx: rawCfg?.ctx ?? emptyObject,
-        props: props ?? rawCfg?.props,
-      };
-      // One untracked lookup. An observer creating its own VM must not
-      // subscribe to the store entry that the commit is about to add.
-      const resource = viewModels?.resource ?? viewModelsConfig.resource;
-      if (viewModels) {
-        config.id = viewModels.generateId(config);
-        const existing = viewModels.get(config.id);
-        if (existing) {
-          bindAfterCommit = isClient;
-          if (isViewModel(existing)) config.data = existing.vm.data;
-          return existing;
-        }
-        if (isClient) {
-          const entry = stageViewModel(viewModels, config, cache, resource);
-          // Only the creator can bind during render. Another fiber with the
-          // same ID might suspend and never commit its payload.
-          bindAfterCommit = entry.config !== config;
-          return entry.vm;
-        }
-      }
+    let model: VmInstance;
 
-      config.data = resource?.read(config.id);
-      if (viewModels) {
+    if (viewModels) {
+      config.id = viewModels.generateId(config);
+      const existing = viewModels.get(config.id);
+      if (existing) {
+        model = existing;
+        bindAfterCommit = isClient;
+        if (isViewModel(existing)) config.data = existing.vm.data;
+      } else if (isClient) {
+        const entry = stageViewModel(viewModels, config, cache, resource);
+        model = entry.vm;
+        // A second fiber with this ID may suspend and never commit its payload.
+        bindAfterCommit = entry.config !== config;
+      } else {
         // The server has no commit effects. define() would regenerate the ID.
-        const instance = viewModels.create(config);
-        viewModels.connect(instance, config);
-        return instance;
+        config.data = resource?.read(config.id);
+        model = viewModels.create(config);
+        viewModels.connect(model, config);
       }
-      const instance = config.factory?.(config) ?? viewModelsConfig.factory(config);
-      instance.init?.({ ...config, viewModels: undefined } as any);
-      return instance;
-    });
-    let lifecycleResult;
-    if (isClient) {
-      if (!bindAfterCommit) bindModel(model, payload, parentViewModel);
-      if (!viewModels) registerUnconfirmed(model, cache);
     } else {
-      lifecycleResult = runInAction(() => {
-        bindModel(model, payload, parentViewModel);
-        return mountLifecycle(model);
-      });
+      config.data = resource?.read(config.id);
+      model = config.factory?.(config) ?? viewModelsConfig.factory(config);
+      bindAfterCommit = isClient && !registerUnconfirmed(model, cache);
+      if (!bindAfterCommit) model.init?.({ ...config, viewModels: undefined });
     }
+    if (!bindAfterCommit) bindModel(model, payload, parentViewModel);
 
-    state = cache.current = {
+    return {
       vm: model,
       appliedPayload: payload,
       appliedProps: props,
       bindAfterCommit,
-      promise: lifecycleResult,
+      promise: isClient ? undefined : mountLifecycle(model),
       isSSR,
       // Publish registration and synchronous mount in one MobX transaction.
       mount: () => runInAction(() => {
@@ -273,7 +257,7 @@ export function useViewModelState(
         return () => releaseVm(model);
       }),
     };
-  }
+  });
 
   const model = state.vm;
   usePendingOwner(cache, model);
@@ -317,14 +301,14 @@ export function useViewModelState(
   // Bind a reused VM before mount() starts work from its committed payload.
   useCommitEffect(state.mount, EMPTY_ARR);
 
-  if (state.isSSR) {
+  if (state.isSSR && typeof reactUse === 'function') {
     const pending = state.promise;
     const isHydrated = useSyncExternalStore(
       subscribeNoop,
       readySnapshot,
       getServerHydrated,
     );
-    if (reactUse && pending && (!_internals.isClient || !isHydrated)) {
+    if (pending && (!_internals.isClient || !isHydrated)) {
       reactUse(pending);
     }
   }
