@@ -20,9 +20,14 @@ jobs:
 
       - run: corepack enable
 
-      - name: Pin MobX 7 for compatibility checks
+      - name: Pin MobX 7 and its React bindings for compatibility checks
         run: |
-          node --input-type=module -e "import fs from 'node:fs'; const path = 'pnpm-workspace.yaml'; const workspace = fs.readFileSync(path, 'utf8'); fs.writeFileSync(path, workspace.replace(/^overrides:\\n/m, 'overrides:\\n  mobx: 7.0.0\\n'));"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const path = 'pnpm-workspace.yaml';
+          const workspace = fs.readFileSync(path, 'utf8');
+          fs.writeFileSync(path, workspace.replace(/^overrides:\n/m, 'overrides:\n  mobx: 7.0.0\n  mobx-react-lite: 5.1.4\n'));
+          JS
 
       - name: Install deps
         run: pnpm install --no-frozen-lockfile
@@ -34,11 +39,11 @@ jobs:
           pnpm --filter mobx-view-model-solid run build
           pnpm --filter mobx-view-model-devtools run build
 
-      - name: Core type checks with MobX 7
-        run: pnpm --filter mobx-view-model run check
+      - name: Core and React type checks with MobX 7
+        run: pnpm --filter mobx-view-model --filter mobx-view-model-react run check
 
-      - name: Core tests with MobX 7
-        run: pnpm --filter mobx-view-model test
+      - name: Core and React tests with MobX 7
+        run: pnpm --filter mobx-view-model --filter mobx-view-model-react test
 
       - name: Solid tests with MobX 7
         run: pnpm --filter mobx-view-model-solid test
@@ -73,6 +78,9 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: React SSR browser navigation
+        run: pnpm --filter mobx-view-model-example-ssr-expressjs test:browser
 
       - name: DevTools browser regressions
         run: |

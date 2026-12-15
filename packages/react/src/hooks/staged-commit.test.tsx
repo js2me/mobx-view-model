@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { makeObservable, observable, action } from 'mobx';
+import { makeObservable, action } from 'mobx';
+import { observableRef } from 'yummies/mobx';
 import { observer } from 'mobx-react-lite';
 import {
   ViewModelBase,
@@ -21,7 +22,7 @@ import {
 } from 'mobx-view-model-react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { Suspense, lazy, startTransition, useState, type ComponentType } from 'react';
+import { StrictMode, Suspense, lazy, startTransition, useState, type ComponentType } from 'react';
 
 class ViewModelBaseMock<
   Payload extends Record<string, unknown> = Record<string, never>,
@@ -33,7 +34,6 @@ class ViewModelBaseMock<
       id: params?.id ?? '1',
       payload: params?.payload as Payload,
     });
-    makeObservable(this);
   }
 }
 
@@ -52,7 +52,7 @@ class RouteStore {
 
   constructor() {
     makeObservable(this, {
-      currentRoute: observable.ref,
+      currentRoute: observableRef,
       navigate: action,
     });
   }
@@ -67,6 +67,83 @@ afterEach(() => {
 });
 
 describe('render-phase VM staging', () => {
+  test('creating a VM does not subscribe an observer to its own store registration', () => {
+    const store = new ViewModelStoreBase();
+    const get = vi.spyOn(store, 'get');
+    const rendered = vi.fn();
+    class PageVM extends ViewModelBase {}
+    const Page = observer(() => {
+      const model = useCreateViewModel(PageVM, {}, { id: 'page' });
+      rendered();
+      return <span>{model.id}</span>;
+    });
+    const view = render(<ViewModelsProvider value={store}><Page /></ViewModelsProvider>);
+    expect(view.container.textContent).toBe('page');
+    expect(rendered).toHaveBeenCalledTimes(1);
+    // One lookup during render and a fresh check at commit.
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  test('StrictMode reconnects the original generated ID without allocating another', () => {
+    const store = new ViewModelStoreBase();
+    let allocations = 0;
+    vi.spyOn(store, 'generateId').mockImplementation(() => `page-${++allocations}`);
+    class PageVM extends ViewModelBase {}
+    const Page = () => <span>{useCreateViewModel(PageVM).id}</span>;
+    const view = render(
+      <StrictMode><ViewModelsProvider value={store}><Page /></ViewModelsProvider></StrictMode>,
+    );
+    expect(allocations).toBe(1);
+    expect(store.get('page-1')?.id).toBe('page-1');
+    view.unmount();
+    expect(store.has('page-1')).toBe(false);
+    expect(store.has('page-2')).toBe(false);
+  });
+
+  test('uses the generated ID for resource reads and reuses existing model data', () => {
+    const read = vi.fn((id: string) => ({ id }));
+    const store = new ViewModelStoreBase({ resource: { read } });
+    vi.spyOn(store, 'generateId').mockImplementation(({ id }) => `store:${id}`);
+    class PageVM extends ViewModelBase {}
+    const Page = () => {
+      const model = useCreateViewModel(PageVM, {}, { id: 'page' });
+      return <span>{model.vm.data.id}</span>;
+    };
+    const tree = (extra: boolean) => (
+      <ViewModelsProvider value={store}><Page /><Page />{extra && <Page />}</ViewModelsProvider>
+    );
+    const view = render(tree(false));
+    view.rerender(tree(true));
+    expect(read.mock.calls).toEqual([['store:page']]);
+    expect(view.getAllByText('store:page')).toHaveLength(3);
+  });
+
+  test('retries a suspending resource before staging a model', async () => {
+    let resolve!: () => void;
+    const pending = new Promise<void>(done => { resolve = done; });
+    let ready = false;
+    const store = new ViewModelStoreBase({
+      resource: {
+        read(id) {
+          if (!ready) throw pending;
+          return id;
+        },
+      },
+    });
+    const create = vi.spyOn(store, 'create');
+    class PageVM extends ViewModelBase {}
+    const Page = () => <span>{useCreateViewModel(PageVM, {}, { id: 'page' }).vm.data}</span>;
+    const view = render(
+      <ViewModelsProvider value={store}><Suspense fallback="loading"><Page /></Suspense></ViewModelsProvider>,
+    );
+    expect(view.container.textContent).toBe('loading');
+    expect(create).not.toHaveBeenCalled();
+    ready = true;
+    await act(async () => resolve());
+    expect(view.container.textContent).toBe('page');
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   test('a speculative second consumer cannot mutate a committed simple VM', async () => {
     const store = new ViewModelStoreBaseMock();
     class PlainVM implements ViewModelSimple<{ value: string }> {

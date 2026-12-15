@@ -1,3 +1,4 @@
+import { autorun, runInAction } from 'mobx';
 import type { Mock } from 'vitest';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -132,6 +133,26 @@ describe('ViewModelStoreBase', () => {
 
     expect(vmStore.get('1')).toBe(null);
     expect(vm.isMounted).toBe(false);
+  });
+
+  it('removes class IDs in place and keeps observable snapshots in registration order', () => {
+    const store = new ViewModelStoreBaseMock();
+    const [first, middle, last] = ['a', 'b', 'c'].map(id =>
+      store.define({ id, VM: ViewModelBaseMock, payload: {} }),
+    );
+    const index = store._viewModelIdsByClasses.get(ViewModelBaseMock);
+    const snapshots: string[][] = [];
+    const dispose = autorun(() => { snapshots.push(store.getIds(ViewModelBaseMock)); });
+    try {
+      runInAction(() => store.unmount(middle!));
+      expect(store._viewModelIdsByClasses.get(ViewModelBaseMock)).toBe(index);
+      expect(store.getAll(ViewModelBaseMock)).toEqual([first, last]);
+      runInAction(() => store.unmount(last!));
+      runInAction(() => store.unmount(first!));
+      expect(snapshots).toEqual([['a', 'b', 'c'], ['a', 'c'], ['a'], []]);
+    } finally {
+      dispose();
+    }
   });
 
   it('re-define after unmount creates a fresh instance', () => {

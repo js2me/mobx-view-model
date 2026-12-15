@@ -104,17 +104,16 @@ If omitted, React [`useId()`](https://react.dev/reference/react/useId) is used (
 ### `reactHook`  
 Function to invoke additional React hooks in the resulting component.   
 
-:::info This React hook calls before everything what happens inside `withViewModel` HOC.
-This can be helpful for preprocessing input data.
-:::
+The wrapper calls `reactHook` after resolving the payload and creating or retrieving the model. Use [`getPayload`](#getpayload) to transform input data. A MobX update can render the observed view without running this wrapper hook again.
 
 Example:   
 ```tsx
 import { ViewModelBase } from "mobx-view-model";
 import { withViewModel, type WithViewModelReactHook } from "mobx-view-model-react";
+import { useDebugValue } from "react";
 
 const useSuperReactHook: WithViewModelReactHook = (props) => {
-  props.foo = 1;
+  useDebugValue(props.payload);
 }
 
 class YourVM extends ViewModelBase {}
@@ -252,7 +251,7 @@ export const AnotherComponent = withViewModel(VM, ({ model }) => {
 
 ## `lazy()` and `Suspense`
 
-[`lazy()`](https://react.dev/reference/react/lazy) around a `withViewModel` component is supported when a [`ViewModelStore`](/api/view-model-store/interface) is present (via [`ViewModelsProvider`](/react/api/view-models-provider)). [`useCreateViewModel`](/react/api/use-create-view-model) defers unmount by a microtask and reuses the pending instance if the same VM class remounts under the same parent (typical Suspense remount / new `useId()`), so you do not get duplicate VMs or an observer remount loop.
+[`lazy()`](https://react.dev/reference/react/lazy) works with `withViewModel`. When you use a [`ViewModelsProvider`](/react/api/view-models-provider), [`useCreateViewModel`](/react/api/use-create-view-model) stages new VMs during render and connects them to the store on commit. A retry can reuse a staged or committed instance with the same ID. A new `useId()` identifies a separate instance.
 
 For several instances of the **same** VM class under the **same** parent in unusual remount scenarios, pass an explicit [`id`](#id) per instance.
 
@@ -262,10 +261,9 @@ You can still use `loadable()` from `react-simple-loadable` (or similar) and reg
 
 ### Concurrent Mode
 
-In concurrent mode, React may discard a render without committing it, which means cleanup effects never run. Since `define()` / `mount()` run during render (required for SSR) and [`unmount`](/api/view-model-store/interface#unmount-instance) runs only in an effect, an orphaned instance can occur for **both** store-backed and no-store paths when a concurrent render is discarded.
+On the client, a hidden or suspended render can keep its VM while other components commit. Store-backed VMs are registered at commit. Without a store, each pending render holds a reference to its VM. When React commits that render, its cleanup effect takes over the reference and releases it on unmount.
 
-**Recommendation:** Prefer patterns that avoid discarded mounts when possible. The no-store path is mainly for simple client-side cases where SSR is not needed; a store alone does not give full concurrent-mode safety.
-
+For a render discarded before commit without a store, `FinalizationRegistry` releases the reference when the hook owner is garbage-collected. The timing is nondeterministic. Without this API, a timer releases each pending reference after 10 seconds. Committing a hidden React 19 `Activity` cancels the timer even if its layout effects are deferred. A render that takes longer than the grace period to commit may still lose constructor subscriptions. Start subscriptions that require deterministic teardown in `mount()` and dispose them in `unmount()`.
 
 ## Generic types for your wrapped `ViewModel` in this HOC   
 
