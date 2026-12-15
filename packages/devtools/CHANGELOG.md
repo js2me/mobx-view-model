@@ -1,5 +1,20 @@
 # mobx-view-model-devtools
 
+## 0.6.0
+
+### Minor Changes
+
+- 6dfec61: Expose live browser stores through `viewModelsConfig.hooks.getStores()` so inspectors can find stores created before they opened. Add `mobx-view-model-devtools/inspector` with a reusable inspector session and explicit source registration for the Chrome DevTools panel.
+
+  Download the Chrome extension ZIP from **Assets** on the `mobx-view-model-devtools` GitHub release. Extract it and load the folder containing `manifest.json` in `chrome://extensions` to use the side panel or the **View Models** tab in DevTools.
+
+### Patch Changes
+
+- f1ba950: Fix repeated toggles of decorated computed values and keep observable edits in sync with the application when DevTools loads as a standalone script. Allow common value edits on pages that block `unsafe-eval`.
+- Updated dependencies [6dfec61]
+  - mobx-view-model@11.2.0
+  - mobx-view-model-react@11.1.1
+
 ## 0.5.0
 
 ### Minor Changes
