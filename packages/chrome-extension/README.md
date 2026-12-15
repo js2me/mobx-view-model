@@ -62,7 +62,9 @@ Disconnecting removes the explicit name and Extras. A live store from the core o
 
 The service worker opens the side panel on a toolbar click. The extension requests HTTP and HTTPS host permissions and retains `activeTab` for manual grants. Only a visible side panel uses `chrome.scripting.executeScript` to inspect the active tab's main document. No content script runs on every page load. DevTools uses `chrome.devtools.inspectedWindow.eval` on its inspected page. Both render the same React UI and keep display preferences in the extension's local storage.
 
-Switching away releases that panel's subscriptions. When you return, the panel restores search, expansion and watched fields for each live store. History starts again from the current value. The side panel retains drafts and history across same-document route changes. Loading a new document resets the session. The page expires an idle session after ten seconds if a panel closes unexpectedly.
+Switching away releases that panel's subscriptions. A port connects the side panel to the service worker. When the port disconnects, the worker asks the original document to suspend that session, even if Chrome skipped the panel's unload handlers. The page still expires an idle session after ten seconds as a fallback.
+
+When you return, the panel restores search, expansion and watched fields for each live store. History starts again from the current value. The side panel retains drafts and history across same-document route changes. Loading a new document resets the session.
 
 Run the following from the repository root to build and test the real extension in Chromium.
 

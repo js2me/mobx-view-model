@@ -32,7 +32,15 @@ async function openSidePanel(app: Page, from: 'toolbar' | 'menu' = 'toolbar') {
   }
 
   const side = await panelControls(cdp, '/panel.html');
-  return { ...side, cdp, targetId, worker };
+  const close = () =>
+    worker.evaluate(async () => {
+      const [active] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      await chrome.sidePanel.close({ windowId: active.windowId });
+    });
+  return { ...side, cdp, targetId, worker, close };
 }
 
 test.describe('opening the side panel while DevTools is open', () => {
@@ -289,16 +297,35 @@ test('the side panel and DevTools share live data with independent controls and 
   await expect(app.locator('body')).toHaveAttribute('data-observing', 'true');
   await side.submit('count', '21');
   await expect(app.locator('output')).toHaveText('[21,42,true,"USD",80]');
-  await side.worker.evaluate(async () => {
-    const [active] = await chrome.tabs.query({
-      active: true,
-      currentWindow: true,
-    });
-    await chrome.sidePanel.close({ windowId: active.windowId });
-  });
+  await side.close();
   await expect(app.locator('body')).toHaveAttribute('data-observing', 'false');
   await tab.select(true);
   await expect.poll(() => tab.value('count')).toBe('80');
   await tab.chooseStore(0);
   await expect.poll(() => tab.value('count')).toBe('21');
+});
+
+test('releases subscriptions even if the side panel misses its unload events', async ({
+  context,
+}) => {
+  const app = context.pages()[0];
+  await app.goto(url);
+  const side = await openSidePanel(app);
+  await expect(app.locator('body')).toHaveAttribute('data-observing', 'true');
+  await side.click('[data-label="preferences"] .row-content');
+  await expect.poll(() => side.value('currency')).toBe('"USD"');
+
+  // Model Chrome tearing down the renderer without running the panel's
+  // pagehide or visibilitychange handlers. Still close the real side panel.
+  await side.panel(`(() => {
+    const ignore = event => event.stopImmediatePropagation();
+    window.addEventListener('pagehide', ignore, true);
+    document.addEventListener('visibilitychange', ignore, true);
+  })()`);
+  await side.close();
+  await expect(app.locator('body')).toHaveAttribute('data-observing', 'false');
+
+  const reopened = await openSidePanel(app);
+  await expect.poll(() => reopened.value('currency')).toBe('"USD"');
+  await expect(app.locator('body')).toHaveAttribute('data-observing', 'true');
 });

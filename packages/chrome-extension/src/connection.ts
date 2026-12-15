@@ -2,7 +2,12 @@ import type {
   InspectorRequest,
   InspectorSnapshot,
 } from 'mobx-view-model-devtools/inspector';
-import { bridgeKey, inspectPage } from './bridge';
+import {
+  bridgeKey,
+  inspectPage,
+  type SidePanelSession,
+  sidePanelPort,
+} from './bridge';
 import type { Target } from './target';
 
 function evaluate<T>(expression: string) {
@@ -26,9 +31,25 @@ let pageScript: string | undefined;
 /** One token per visible panel and navigation. Never replay mutations after a disconnect. */
 export class Connection {
   private readonly token = crypto.randomUUID();
+  private port?: chrome.runtime.Port;
   private closed = false;
 
   constructor(private readonly target: Target) {}
+
+  private trackSidePanel() {
+    if (this.target === 'devtools' || this.port || this.closed) return;
+    const port = chrome.runtime.connect({ name: sidePanelPort });
+    this.port = port;
+    port.onDisconnect.addListener(() => {
+      // An idle MV3 worker may restart. Rebind on the next visible read.
+      if (this.port === port) this.port = undefined;
+    });
+    port.postMessage({
+      tabId: this.target.tabId,
+      documentId: this.target.documentIds[0],
+      token: this.token,
+    } satisfies SidePanelSession);
+  }
 
   private async invoke(request: InspectorRequest | null) {
     const args: Parameters<typeof inspectPage> = [
@@ -70,6 +91,7 @@ export class Connection {
   }
 
   async read(request: InspectorRequest): Promise<InspectorSnapshot | null> {
+    this.trackSidePanel();
     let result = await this.invoke(request);
     if (result === 'install' && !request.command && !this.closed) {
       await this.install();
@@ -93,6 +115,11 @@ export class Connection {
 
   close() {
     this.closed = true;
+    if (this.port) {
+      this.port.disconnect();
+      this.port = undefined;
+      return;
+    }
     void this.invoke(null).catch(() => {
       // Navigation may already have removed the previous execution context.
     });

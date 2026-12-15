@@ -4,6 +4,12 @@ import type {
 } from 'mobx-view-model-devtools/inspector';
 
 export const bridgeKey = 'mobx-view-model-devtools.chrome.v2';
+export const sidePanelPort = 'view-models-side-panel';
+export interface SidePanelSession {
+  tabId: number;
+  documentId: string;
+  token: string;
+}
 export type Client = 'devtools' | 'side';
 export type PageSession = (
   token: string,
