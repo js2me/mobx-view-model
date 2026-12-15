@@ -19,6 +19,7 @@ import type {
 import { _internals } from '../internals.js';
 
 const baseAnnotations: ObservableAnnotationsArray = [
+  [annotation.observableRef, 'props'],
   [annotation.computed, 'isMounted', 'isHydrated', 'parentViewModel'],
   [
     action,
@@ -45,6 +46,15 @@ export class ViewModelBase<
   readonly vm: ViewModelInfo;
 
   protected props: ComponentProps;
+
+  /** @internal Bind a new view to an existing instance without reinitializing it. */
+  [_internals.setComponentProps](props: ComponentProps): ComponentProps {
+    return runInAction(() => {
+      const previous = this.props;
+      this.props = props;
+      return previous;
+    });
+  }
 
   constructor(
     params: ViewModelParams<

@@ -42,7 +42,11 @@ const model = useCreateViewModel(UserVM, () => ({ userId: props.userId }), {
 
 Models implementing `ViewModelSimple` accept the payload source and an optional creation config as well. Their `setPayload` receives the resolved payload object.
 
-When the store already contains a model with the requested ID, the composable applies the incoming payload before mounting or rendering it. A mounted model stays mounted. The store-generated ID takes precedence over a simple model's initial `id`. A custom factory for a full model must use the ID in its creation config.
+When the store already contains a model with the requested ID, the composable applies the incoming payload before mounting or rendering it. A mounted model stays mounted.
+
+If several components share a `ViewModelBase`, `this.props` follows the most recent component that supplied props. When that component unmounts, the model switches back to the previous owner's live props. The last owner releases the model from the store.
+
+When using a store, the store-generated ID takes precedence over a simple model's initial `id`, and a custom factory for a full model must use the ID in its creation config. Without a store, the composable preserves the ID supplied by the factory.
 
 `useCreateViewModel` manages the model lifecycle; `observer(Component)` makes a manually connected Vue view react to MobX state. `withViewModel` and `withPropsViewModel` do both automatically.
 

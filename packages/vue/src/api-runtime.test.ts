@@ -1,3 +1,4 @@
+import { computed } from 'mobx';
 import { ViewModelBase, ViewModelStoreBase } from 'mobx-view-model';
 import { expect, it, vi } from 'vitest';
 import { defineComponent, h, isVNode, nextTick, ref } from 'vue';
@@ -251,6 +252,20 @@ it('forwards a field named payload only in direct-props mode', async () => {
   }
 });
 
+it('retains the full-model factory ID without a store', () => {
+  class VM extends ViewModelBase {}
+  const Page = withViewModel(VM, ({ model }) => h('span', model.id), {
+    id: 'requested',
+    factory: () => new VM({ id: 'factory', payload: {} }),
+  });
+  const result = mount(Page);
+  try {
+    expect(result.el.textContent).toBe('factory');
+  } finally {
+    result.unmount();
+  }
+});
+
 it('rejects an inconsistent full-model factory ID before changing the store', () => {
   class VM extends ViewModelBase {}
   const store = new ViewModelStoreBase();
@@ -317,3 +332,257 @@ it('refreshes existing simple views when a second owner supplies its payload', a
   }
   expect(store.get(Simple)).toBeNull();
 });
+
+it('binds live component props before applying the first payload to a pre-created model', async () => {
+  const store = new ViewModelStoreBase();
+  const seen = vi.fn();
+  class VM extends ViewModelBase<{ count: number }> {
+    get label() {
+      return this.props.label;
+    }
+    setPayload(payload: { count: number }) {
+      seen(this.label);
+      return super.setPayload(payload);
+    }
+  }
+  const model = store.define({
+    VM,
+    id: 'preloaded',
+    payload: { count: 0 },
+    props: { label: 'initial' },
+  });
+  const label = ref('current');
+  const Page = withViewModel(VM, ({ model }) => h('span', model.label), {
+    id: 'preloaded',
+  });
+  const result = mount(
+    defineComponent({
+      setup: () => () =>
+        h(ViewModelsProvider, { value: store }, () =>
+          h(Page, { label: label.value, payload: { count: 1 } }),
+        ),
+    }),
+  );
+  try {
+    expect(store.get(Page)).toBe(model);
+    expect(seen).toHaveBeenCalledExactlyOnceWith('current');
+    expect(result.el.textContent).toBe('current');
+    label.value = 'changed';
+    await nextTick();
+    expect(model.label).toBe('changed');
+    expect(result.el.textContent).toBe('changed');
+  } finally {
+    result.unmount();
+  }
+});
+
+it('invalidates MobX computed values when Vue changes or removes a prop', async () => {
+  class VM extends ViewModelBase {
+    readonly label = computed(() => this.props.label ?? 'empty');
+  }
+  const input = ref<{ label?: string }>({ label: 'first' });
+  const Page = withViewModel(VM, ({ model }) => h('span', model.label.get()));
+  const result = mount(
+    defineComponent({ setup: () => () => h(Page, input.value) }),
+  );
+  try {
+    expect(result.el.textContent).toBe('first');
+    input.value = { label: 'second' };
+    await nextTick();
+    expect(result.el.textContent).toBe('second');
+    input.value = {};
+    await nextTick();
+    expect(result.el.textContent).toBe('empty');
+    input.value = { label: 'again' };
+    await nextTick();
+    expect(result.el.textContent).toBe('again');
+  } finally {
+    result.unmount();
+  }
+});
+
+it('keeps the existing instance and its props when a new owner fails', () => {
+  class VM extends ViewModelBase {
+    get label() {
+      return this.props.label;
+    }
+    setPayload(): never {
+      throw new Error('rejected');
+    }
+  }
+  const store = new ViewModelStoreBase();
+  const model = store.define({
+    VM,
+    id: 'existing',
+    payload: {},
+    props: { label: 'original' },
+  });
+  model.mount();
+  const Child = defineComponent({
+    setup() {
+      expect(() =>
+        useCreateViewModel(VM, {}, { id: 'existing', props: { label: 'new' } }),
+      ).toThrow('rejected');
+      return () => null;
+    },
+  });
+  const result = mount(
+    defineComponent({
+      setup: () => () =>
+        h(ViewModelsProvider, { value: store }, () => h(Child)),
+    }),
+  );
+  result.unmount();
+  try {
+    expect(store.get(VM)).toBe(model);
+    expect(model.label).toBe('original');
+    expect(model.isMounted).toBe(true);
+  } finally {
+    store.unmount(model);
+  }
+});
+
+it('returns a shared model to the previous live props when a view leaves', async () => {
+  class VM extends ViewModelBase {
+    get label() {
+      return this.props.label;
+    }
+  }
+  const store = new ViewModelStoreBase();
+  const second = ref(false);
+  const label = ref('first');
+  const Page = withViewModel(VM, ({ model }) => h('span', model.label), {
+    id: 'shared',
+  });
+  const Reader = defineComponent({
+    setup() {
+      useCreateViewModel(VM, {}, { id: 'shared' });
+      return () => null;
+    },
+  });
+  const result = mount(
+    defineComponent({
+      setup: () => () =>
+        h(ViewModelsProvider, { value: store }, () => [
+          h(Page, { key: 'first', label: label.value }),
+          second.value ? h(Page, { key: 'second', label: 'second' }) : null,
+          second.value ? h(Reader) : null,
+        ]),
+    }),
+  );
+  try {
+    const model = store.get(VM);
+    expect(result.el.textContent).toBe('first');
+    second.value = true;
+    await nextTick();
+    expect(model?.label).toBe('second');
+    expect(result.el.textContent).toBe('secondsecond');
+    second.value = false;
+    await nextTick();
+    expect(model?.label).toBe('first');
+    expect(result.el.textContent).toBe('first');
+    label.value = 'updated';
+    await nextTick();
+    expect(model?.label).toBe('updated');
+    expect(result.el.textContent).toBe('updated');
+  } finally {
+    result.unmount();
+  }
+  expect(store.get(VM)).toBeNull();
+});
+
+it('skips departed props owners when restoring the original store props', async () => {
+  class VM extends ViewModelBase {
+    get label() {
+      return this.props.label;
+    }
+  }
+  const store = new ViewModelStoreBase();
+  const model = store.define({
+    VM,
+    id: 'shared',
+    payload: {},
+    props: { label: 'initial' },
+  });
+  const views = ref(['a', 'b']);
+  const Page = withViewModel(VM, () => null, { id: 'shared' });
+  const result = mount(
+    defineComponent({
+      setup: () => () =>
+        h(ViewModelsProvider, { value: store }, () => [
+          OnlyViewModel({
+            model: VM,
+            config: { id: 'shared' },
+            children: (model) => h('span', model.label),
+          }),
+          ...views.value.map((label) => h(Page, { key: label, label })),
+        ]),
+    }),
+  );
+  try {
+    await nextTick();
+    expect(result.el.textContent).toBe('b');
+    views.value = ['b'];
+    await nextTick();
+    expect(model.label).toBe('b');
+    views.value = [];
+    await nextTick();
+    expect(result.el.textContent).toBe('initial');
+    expect(store.get(VM)).toBe(model);
+  } finally {
+    result.unmount();
+  }
+  expect(store.get(VM)).toBeNull();
+});
+
+it.each(['init', 'setPayload', 'mount'] as const)(
+  'releases a new store registration when %s throws during setup',
+  (phase) => {
+    const store = new ViewModelStoreBase();
+    const error = new Error(phase);
+    const dispose = vi.fn();
+    class Simple {
+      init() {
+        if (phase === 'init') throw error;
+      }
+      setPayload(_payload: { value: number }) {
+        if (phase === 'setPayload') throw error;
+      }
+      mount() {
+        if (phase === 'mount') throw error;
+      }
+      unmount() {
+        dispose();
+      }
+    }
+    const Child = defineComponent({
+      setup() {
+        expect(() =>
+          useCreateViewModel(
+            Simple,
+            { value: 1 },
+            {
+              VM: Simple,
+              id: 'failed',
+              payload: { value: 1 },
+            },
+          ),
+        ).toThrow(error);
+        return () => null;
+      },
+    });
+    const result = mount(
+      defineComponent({
+        setup: () => () =>
+          h(ViewModelsProvider, { value: store }, () => h(Child)),
+      }),
+    );
+    try {
+      expect(store.get('failed')).toBeNull();
+      expect(store.getIds(Simple)).toEqual([]);
+    } finally {
+      result.unmount();
+    }
+    expect(dispose).toHaveBeenCalledOnce();
+  },
+);

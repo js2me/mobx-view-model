@@ -1,3 +1,4 @@
+import { observable, runInAction } from 'mobx';
 import type {
   Component,
   ComponentOptions,
@@ -57,12 +58,17 @@ export const toStatefulComponent = (
 
 /** Keep one live props object for the VM and hook, without relying on $attrs tracking. */
 export const useComponentProps = (getProps: () => Record<string, any>) => {
-  const live = shallowReactive({ ...getProps() });
+  // Vue tracks setup getters and MobX tracks reads inside computed model fields.
+  const live = shallowReactive(
+    observable.object({ ...getProps() }, undefined, { deep: false }),
+  );
   watch(getProps, (next) => {
-    for (const key of Object.keys(live)) {
-      if (!Object.hasOwn(next, key)) delete live[key];
-    }
-    Object.assign(live, next);
+    runInAction(() => {
+      for (const key of Object.keys(live)) {
+        if (!Object.hasOwn(next, key)) delete live[key];
+      }
+      Object.assign(live, next);
+    });
   });
   return shallowReadonly(live);
 };

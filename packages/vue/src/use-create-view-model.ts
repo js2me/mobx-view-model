@@ -1,4 +1,5 @@
 import {
+  _internals,
   type AnyViewModel,
   type AnyViewModelSimple,
   isViewModelSimple,
@@ -8,7 +9,7 @@ import {
 } from 'mobx-view-model';
 import { computed, unref, useId, watch } from 'vue';
 import type { AnyObject, Class, IsPartial } from 'yummies/types';
-import { useModelLifecycle } from './model-lifecycle.js';
+import { releaseModel, useModelLifecycle } from './model-lifecycle.js';
 import { registerModelRevision } from './model-revision.js';
 import type {
   UseCreateViewModelConfig,
@@ -29,7 +30,6 @@ function createModel(
   if (!store) {
     const model = (config.factory ?? viewModelsConfig.factory)(config);
     if (isViewModelSimple(model)) model.id ??= config.id;
-    model.init?.({ ...config, viewModels: undefined });
     return model;
   }
 
@@ -43,8 +43,43 @@ function createModel(
       `Expected the model factory to return ID "${config.id}", received "${model.id}".`,
     );
   }
-  store.connect(model, config);
   return model;
+}
+
+function initializeModel(
+  model: AnyViewModel | AnyViewModelSimple,
+  config: ViewModelCreateConfig<any>,
+  reused: boolean,
+) {
+  const store = config.viewModels ?? null;
+  const simple = isViewModelSimple(model);
+  const revision = simple ? registerModelRevision(model) : null;
+  let previousProps: AnyObject | undefined;
+  try {
+    if (!reused) {
+      if (store) store.connect(model, config);
+      else model.init?.({ ...config, viewModels: undefined });
+      if (!simple && config.props) previousProps = _internals.emptyObject;
+    } else {
+      if (!simple && config.props) {
+        previousProps = model[_internals.setComponentProps]?.(config.props);
+      }
+      if (config.anchors?.length) store?.link(config.VM, ...config.anchors);
+    }
+
+    if (simple) model.parentViewModel = config.parentViewModel;
+    // Newly constructed full models already received their payload.
+    if (simple || reused) model.setPayload?.(config.payload);
+    if (reused && revision) revision.value++;
+    useModelLifecycle(model, store, previousProps);
+  } catch (error) {
+    // Vue may never run unmount hooks for a failed setup.
+    if (!reused) releaseModel(model, store);
+    else if (!simple && previousProps)
+      model[_internals.setComponentProps]?.(previousProps);
+    throw error;
+  }
+  return revision;
 }
 
 // A full model also satisfies ViewModelSimple structurally. Do not let the
@@ -114,15 +149,7 @@ export function useCreateViewModel(
   if (store) config.id = store.generateId(config);
   const existing = store?.get(config.id);
   const model = existing ?? createModel(config);
-  // A pre-created instance has not seen this component's lookup anchors.
-  if (existing && config.anchors?.length) store?.link(VM, ...config.anchors);
-  const simple = isViewModelSimple(model);
-  const revision = simple ? registerModelRevision(model) : null;
-  if (simple) model.parentViewModel = parentViewModel;
-  // Only newly constructed full models received this payload in the constructor.
-  if (simple || existing) model.setPayload?.(initialPayload);
-  if (existing && revision) revision.value++;
-  useModelLifecycle(model, store);
+  const revision = initializeModel(model, config, !!existing);
   watch(resolvedPayload, (next) => {
     model.setPayload?.(next);
     if (revision) revision.value++;
