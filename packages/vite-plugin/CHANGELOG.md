@@ -1,5 +1,12 @@
 # mobx-view-model-vite-plugin
 
+## 2.0.9
+
+### Patch Changes
+
+- Updated dependencies [191bb08]
+  - mobx-view-model-devtools@0.6.1
+
 ## 2.0.8
 
 ### Patch Changes
