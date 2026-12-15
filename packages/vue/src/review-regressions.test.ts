@@ -6,6 +6,7 @@ import {
 } from 'mobx-view-model';
 import { describe, expect, it } from 'vitest';
 import { createSSRApp, defineComponent, h, nextTick, ref } from 'vue';
+import { observer } from './observer.js';
 import { OnlyViewModel } from './only-view-model.js';
 import { ViewModelsProvider } from './providers.js';
 import { mount } from './test-utils.fixture.js';
@@ -13,7 +14,9 @@ import {
   provideActiveViewModel,
   useActiveViewModel,
 } from './use-active-view-model.js';
+import { useViewModel } from './use-view-model.js';
 import { useViewModelsStore } from './use-view-model-store.js';
+import { withPropsViewModel } from './with-props-view-model.js';
 import { withViewModel } from './with-view-model.js';
 
 const flush = async () => {
@@ -23,6 +26,108 @@ const flush = async () => {
 };
 
 describe('review regressions', () => {
+  it('resets omitted optional payloads to an object in OnlyViewModel', async () => {
+    class VM extends ViewModelBase<{ label?: string }> {}
+    const payload = ref<{ label?: string }>();
+    const result = mount(
+      defineComponent({
+        setup: () => () =>
+          OnlyViewModel({
+            model: VM,
+            payload: payload.value,
+            children: (model) => h('span', model.payload.label ?? 'empty'),
+          }),
+      }),
+    );
+    try {
+      expect(result.el.textContent).toBe('empty');
+      payload.value = { label: 'present' };
+      await nextTick();
+      expect(result.el.textContent).toBe('present');
+      payload.value = undefined;
+      await nextTick();
+      expect(result.el.textContent).toBe('empty');
+    } finally {
+      result.unmount();
+    }
+  });
+
+  it('forwards own attributes with Object prototype names in direct payloads', async () => {
+    class VM extends ViewModelBase<{ constructor: string; toString: string }> {}
+    const name = ref('first');
+    const Page = withPropsViewModel(VM, ({ model }) =>
+      h('span', [model.payload.constructor, model.payload.toString].join('/')),
+    );
+    const result = mount(
+      defineComponent({
+        setup: () => () =>
+          h(Page, { constructor: name.value, toString: 'value' }),
+      }),
+    );
+    try {
+      expect(result.el.textContent).toBe('first/value');
+      name.value = 'second';
+      await nextTick();
+      expect(result.el.textContent).toBe('second/value');
+    } finally {
+      result.unmount();
+    }
+  });
+
+  it('updates observed descendants across nested simple model boundaries', async () => {
+    class Outer {
+      label = '';
+      setPayload(payload: { label: string }) {
+        this.label = payload.label;
+      }
+    }
+    class Inner {
+      count = 0;
+      setPayload(payload: { count: number }) {
+        this.count = payload.count;
+      }
+    }
+    const label = ref('first');
+    const innerPayload = ref({ count: 1 });
+    const store = new ViewModelStoreBase();
+    const Leaf = observer(
+      defineComponent({
+        setup() {
+          const outer = useViewModel(Outer);
+          const inner = useViewModel(Inner);
+          return () => h('span', outer.label + inner.count);
+        },
+      }),
+    );
+    const Nested = withViewModel(Inner, () => h(Leaf));
+    const Page = withViewModel(Outer, () =>
+      h(Nested, { payload: innerPayload.value }),
+    );
+    const result = mount(
+      defineComponent({
+        setup: () => () =>
+          h(ViewModelsProvider, { value: store }, () =>
+            h(Page, { payload: { label: label.value } }),
+          ),
+      }),
+    );
+    try {
+      const outer = store.get(Outer);
+      const inner = store.get(Inner);
+      expect(result.el.textContent).toBe('first1');
+      label.value = 'next';
+      await nextTick();
+      expect(result.el.textContent).toBe('next1');
+      innerPayload.value = { count: 2 };
+      await nextTick();
+      expect(result.el.textContent).toBe('next2');
+      expect(store.get(Outer)).toBe(outer);
+      expect(store.get(Inner)).toBe(inner);
+    } finally {
+      result.unmount();
+    }
+  });
+
   it('OnlyViewModel reveals the slot after async mounting and follows payload changes', async () => {
     let ready!: () => void;
     class VM extends ViewModelBase<{ count: number }> {

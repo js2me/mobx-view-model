@@ -1,5 +1,5 @@
-import type { AnyViewModel } from 'mobx-view-model';
-import type { PropType, SetupContext, VNodeChild } from 'vue';
+import { _internals, type AnyViewModel } from 'mobx-view-model';
+import type { PropType, SetupContext, VNode, VNodeChild } from 'vue';
 import { defineComponent, h } from 'vue';
 import type { Class, IsPartial } from 'yummies/types';
 import { observer } from './observer.js';
@@ -9,16 +9,19 @@ import { useCreateViewModel } from './use-create-view-model.js';
 
 export type OnlyViewModelProps<TViewModel extends AnyViewModel> = {
   model: Class<TViewModel>;
+  config?: UseCreateViewModelConfig<TViewModel>;
   children?: VNodeChild | ((model: TViewModel) => VNodeChild);
 } & (IsPartial<TViewModel['payload']> extends true
-  ? {
-      payload?: TViewModel['payload'];
-      config?: UseCreateViewModelConfig<TViewModel>;
-    }
-  : {
-      payload: TViewModel['payload'];
-      config?: UseCreateViewModelConfig<TViewModel>;
-    });
+  ? { payload?: TViewModel['payload'] }
+  : { payload: TViewModel['payload'] });
+
+// Vue language tools read this type-only context from generic component vnodes.
+type OnlyViewModelNode<VM extends AnyViewModel> = VNode & {
+  __ctx?: {
+    props: OnlyViewModelProps<VM>;
+    slots: { default?: (scope: { model: VM }) => VNodeChild };
+  };
+};
 
 const OnlyViewModelImpl = observer(
   defineComponent({
@@ -34,8 +37,8 @@ const OnlyViewModelImpl = observer(
         >,
       },
       payload: {
-        type: null as unknown as PropType<any>,
-        required: false,
+        type: Object,
+        default: () => _internals.emptyObject,
       },
       config: {
         type: Object as PropType<UseCreateViewModelConfig<any>>,
@@ -67,7 +70,7 @@ const OnlyViewModelImpl = observer(
 export function OnlyViewModel<TViewModel extends AnyViewModel>(
   props: OnlyViewModelProps<TViewModel>,
   ctx?: Pick<SetupContext, 'attrs' | 'slots'>,
-): VNodeChild {
+): OnlyViewModelNode<TViewModel> {
   return h(OnlyViewModelImpl, { ...ctx?.attrs, ...props }, ctx?.slots);
 }
 

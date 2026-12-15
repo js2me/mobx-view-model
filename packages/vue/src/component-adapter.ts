@@ -4,14 +4,22 @@ import type {
   FunctionalComponent,
   SetupContext,
 } from 'vue';
-import { cloneVNode, getCurrentInstance, h, isVNode, useAttrs } from 'vue';
+import {
+  cloneVNode,
+  h,
+  isVNode,
+  shallowReactive,
+  shallowReadonly,
+  watch,
+} from 'vue';
 
 /** Keep setup and cleanup on a real Vue instance even for Component(props). */
 export function asCallableComponent<Props extends object>(
   component: Component,
+  mapProps: (props: Props) => object = (props) => props,
 ) {
   const Callable = (props: Props, ctx?: Pick<SetupContext, 'slots'>) =>
-    h(component, { ...props }, ctx?.slots);
+    h(component, mapProps({ ...props }), ctx?.slots);
   Callable.displayName = component.name;
   Callable.inheritAttrs = false;
   return Callable;
@@ -43,23 +51,14 @@ export const toStatefulComponent = (
   },
 });
 
-/** A stable props object with live values, including undeclared Vue attributes. */
-export const useComponentProps = (props: Record<string, any>) => {
-  const attrs = useAttrs();
-  const instance = getCurrentInstance()!;
-  const hasKey = (key: PropertyKey) =>
-    key === 'payload'
-      ? Object.hasOwn(instance.vnode.props ?? {}, key)
-      : key in attrs;
-  return new Proxy({} as Record<string, any>, {
-    get: (_, key) =>
-      key in props ? props[key as string] : attrs[key as string],
-    has: (_, key) => hasKey(key),
-    ownKeys: () => [
-      ...Reflect.ownKeys(instance.proxy!.$attrs),
-      ...(hasKey('payload') ? ['payload'] : []),
-    ],
-    getOwnPropertyDescriptor: (_, key) =>
-      hasKey(key) ? { enumerable: true, configurable: true } : undefined,
+/** Keep one live props object for the VM and hook, without relying on $attrs tracking. */
+export const useComponentProps = (getProps: () => Record<string, any>) => {
+  const live = shallowReactive({ ...getProps() });
+  watch(getProps, (next) => {
+    for (const key of Object.keys(live)) {
+      if (!Object.hasOwn(next, key)) delete live[key];
+    }
+    Object.assign(live, next);
   });
+  return shallowReadonly(live);
 };

@@ -68,6 +68,9 @@ export function checkTypes() {
 }
 
 export function checkOnlyViewModelTypes() {
+  h(OnlyViewModel, { model: VM, payload: { label: 'one', count: 1 } });
+  // @ts-expect-error Vue's h() must also require a non-partial payload
+  h(OnlyViewModel, { model: VM });
   OnlyViewModel({ model: VM, payload: { label: 'one', count: 1 } });
   OnlyViewModel({
     model: VM,

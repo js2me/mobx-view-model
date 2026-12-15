@@ -15,6 +15,7 @@ export default defineConfig({
     coverage: {
       provider: 'istanbul',
       include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.fixture.{ts,tsx}'],
       reporter: ['text', 'text-summary', 'html'],
       reportsDirectory: './coverage',
     },

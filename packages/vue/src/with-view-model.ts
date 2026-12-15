@@ -6,7 +6,7 @@ import type {
   ViewModelSimple,
   ViewModelStore,
 } from 'mobx-view-model';
-import { viewModelsConfig } from 'mobx-view-model';
+import { isViewModelSimple, viewModelsConfig } from 'mobx-view-model';
 import type { Component, PropType, VNode } from 'vue';
 import { defineComponent, getCurrentInstance, h } from 'vue';
 import type {
@@ -218,10 +218,10 @@ export function withViewModel(
     name: `ConnectedViewModel(${VM.name})`,
     inheritAttrs: false,
     props: {
-      payload: { type: null as unknown as PropType<any>, required: false },
+      inputs: { type: Object as PropType<AnyObject>, required: true },
     },
     setup(props, ctx) {
-      const allProps = useComponentProps(props);
+      const allProps = useComponentProps(() => props.inputs);
       const model = useCreateViewModel(
         VM,
         () => getPayload(allProps),
@@ -229,8 +229,10 @@ export function withViewModel(
         allProps,
       ) as AnyViewModel | AnyViewModelSimple;
       provideActiveViewModel(model);
-      const revision = getModelRevision(model);
-      provideRenderDependency(() => revision.value);
+      if (isViewModelSimple(model)) {
+        const revision = getModelRevision(model);
+        provideRenderDependency(() => revision.value);
+      }
       const store = useViewModelsStore();
       (config.vueHook ?? viewModelsConfig.reactHook)?.(
         allProps,
@@ -247,7 +249,9 @@ export function withViewModel(
     },
   });
   const Connected = Object.assign(
-    asCallableComponent<AnyObject>(observer(RawComponent)),
+    asCallableComponent<AnyObject>(observer(RawComponent), (inputs) => ({
+      inputs,
+    })),
     {
       connect(anchor: Component): VMComponent<any> {
         if (!config.anchors.includes(anchor)) config.anchors.push(anchor);

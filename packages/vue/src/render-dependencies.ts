@@ -22,8 +22,13 @@ export const useRenderDependency = (read: ReadDependency) => {
 };
 
 /** Supply a reactive dependency to observed descendant views. */
-export const provideRenderDependency = (read: ReadDependency) =>
-  provide(inheritedDependency, read);
+export const provideRenderDependency = (read: ReadDependency) => {
+  const inherited = inject(inheritedDependency, null);
+  provide(inheritedDependency, () => {
+    inherited?.();
+    read();
+  });
+};
 
 export const useRenderDependencies = () => {
   const instance = getCurrentInstance();

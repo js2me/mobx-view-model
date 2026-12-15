@@ -22,6 +22,72 @@ const flush = async () => {
 };
 
 describe('Solid API parity', () => {
+  it('uses the store ID and resource once for creation, lookup and cleanup', async () => {
+    class VM extends ViewModelBase<{ label: string }> {}
+    const previous = viewModelsConfig.resource;
+    const globalRead = vi.fn();
+    const read = vi.fn((id: string) => `data/${id}`);
+    const store = new ViewModelStoreBase({ resource: { read } });
+    const generateId = vi
+      .spyOn(store, 'generateId')
+      .mockImplementation(({ id }) => `store/${id}`);
+    const label = ref('one');
+    const Page = withPropsViewModel(
+      VM,
+      ({ model }) => h('span', `${model.vm.data}/${model.payload.label}`),
+      { id: 'page' },
+    );
+    viewModelsConfig.resource = { read: globalRead };
+    try {
+      const result = mount(
+        defineComponent({
+          setup: () => () =>
+            h(ViewModelsProvider, { value: store }, () =>
+              h(Page, { label: label.value }),
+            ),
+        }),
+      );
+      try {
+        const model = store.get('store/page');
+        expect(model).toBeInstanceOf(VM);
+        expect(store.get(Page)).toBe(model);
+        expect(result.el.textContent).toBe('data/store/page/one');
+        label.value = 'two';
+        await nextTick();
+        expect(result.el.textContent).toBe('data/store/page/two');
+        expect(generateId).toHaveBeenCalledOnce();
+        expect(read).toHaveBeenCalledExactlyOnceWith('store/page');
+        expect(globalRead).not.toHaveBeenCalled();
+      } finally {
+        result.unmount();
+      }
+      expect(store.get('store/page')).toBeNull();
+    } finally {
+      viewModelsConfig.resource = previous;
+    }
+  });
+
+  it('uses the global resource without a provider', () => {
+    class VM extends ViewModelBase {}
+    const previous = viewModelsConfig.resource;
+    const read = vi.fn((id: string) => `data/${id}`);
+    const Page = withViewModel(VM, ({ model }) => h('span', model.vm.data), {
+      id: 'global',
+    });
+    viewModelsConfig.resource = { read };
+    try {
+      const result = mount(Page);
+      try {
+        expect(read).toHaveBeenCalledExactlyOnceWith('global');
+        expect(result.el.textContent).toBe('data/global');
+      } finally {
+        result.unmount();
+      }
+    } finally {
+      viewModelsConfig.resource = previous;
+    }
+  });
+
   it('accepts a payload getter, mounts during setup, and unmounts with the owner', async () => {
     const count = ref(1);
     const unmountHook = vi.fn();
