@@ -1,6 +1,7 @@
 import { Gear } from '@gravity-ui/icons';
 import type { InspectorDisplay } from 'mobx-view-model-devtools/inspector';
 import { useEffect, useRef, useState } from 'react';
+import { inDevTools } from './target';
 
 export interface Preferences extends Required<InspectorDisplay> {
   theme: 'auto' | 'light' | 'dark';
@@ -15,6 +16,22 @@ const defaults: Preferences = {
   highlightUpdates: true,
   theme: 'auto',
 };
+
+export function useTheme(preference: Preferences['theme']) {
+  const [dark, setDark] = useState(
+    () => matchMedia('(prefers-color-scheme: dark)').matches,
+  );
+  useEffect(() => {
+    if (inDevTools) return;
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setDark(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  if (preference !== 'auto') return preference;
+  if (inDevTools) return chrome.devtools.panels.themeName;
+  return dark ? 'dark' : 'light';
+}
 
 export function usePreferences() {
   const [preferences, setPreferences] = useState<Preferences>(() => {
@@ -82,7 +99,7 @@ export function Settings({
                 update({ theme: event.target.value as Preferences['theme'] })
               }
             >
-              <option value="auto">DevTools</option>
+              <option value="auto">{inDevTools ? 'DevTools' : 'System'}</option>
               <option value="light">Light</option>
               <option value="dark">Dark</option>
             </select>

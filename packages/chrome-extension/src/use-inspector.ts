@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { Connection } from './connection';
+import { watchTarget } from './target';
 
 export const ROW_HEIGHT = 24;
 export type Send = (command?: InspectorCommand, sourceId?: number) => void;
@@ -62,9 +63,12 @@ export function useInspector(display: InspectorDisplay) {
         command.action === 'copy' &&
         result?.copyText != null
       ) {
-        void connection?.copy(result.copyText).then(
-          () => setNotice('Copied to clipboard'),
-          () => setNotice('Could not write to the clipboard'),
+        const client = connection;
+        void client?.copy(result.copyText).then(
+          () => client === connection && setNotice('Copied to clipboard'),
+          () =>
+            client === connection &&
+            setNotice('Could not write to the clipboard'),
         );
       }
     }
@@ -97,6 +101,7 @@ export function useInspector(display: InspectorDisplay) {
         accept(result, command);
       } catch (reason) {
         if (client !== connection) return;
+        queue.length = 0;
         setSnapshot(null);
         setError(reason instanceof Error ? reason.message : String(reason));
       } finally {
@@ -110,7 +115,7 @@ export function useInspector(display: InspectorDisplay) {
         queue.length = 0;
         activeSource = sourceId;
       }
-      if (command) {
+      if (command && activeSource !== undefined) {
         if (command.type === 'search' && queue.at(-1)?.type === 'search')
           queue.pop();
         queue.push(command);
@@ -125,33 +130,23 @@ export function useInspector(display: InspectorDisplay) {
       connection?.close();
       connection = undefined;
     }
-    function start() {
-      if (connection) return;
-      connection = new Connection();
-      void read();
-    }
-    function navigate() {
-      const visible = !!connection;
+    const unwatch = watchTarget((target, message) => {
       stop();
       activeSource = undefined;
       setSnapshot(undefined);
       setNotice('');
-      setError('');
-      if (visible) start();
-    }
+      setError(message ?? '');
+      if (target === undefined) return;
+      connection = new Connection(target);
+      void read();
+    });
     const resize = new ResizeObserver(() => send());
     if (viewport.current) resize.observe(viewport.current);
-    chrome.devtools.network.onNavigated.addListener(navigate);
-    window.addEventListener('view-models-shown', start);
-    window.addEventListener('view-models-hidden', stop);
     window.addEventListener('pagehide', stop);
-    start();
     return () => {
+      unwatch();
       stop();
       resize.disconnect();
-      chrome.devtools.network.onNavigated.removeListener(navigate);
-      window.removeEventListener('view-models-shown', start);
-      window.removeEventListener('view-models-hidden', stop);
       window.removeEventListener('pagehide', stop);
       dispatch.current = undefined;
     };

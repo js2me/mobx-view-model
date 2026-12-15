@@ -1,12 +1,12 @@
-# View Models for Chrome DevTools
+# View Models for Chrome
 
-This private workspace builds a Manifest V3 extension. Load its output directly in Chrome. No npm publishing step or popup script is required.
+Click **MobX View Models** in the Chrome toolbar to inspect your application in the side panel. The same inspector is available in the **View Models** tab in DevTools. Both can stay open together with separate store selections, searches and watches.
 
-![Two stores and a live property editor in Chrome DevTools](../../docs/public/devtools-chrome.png)
+![Chrome side panel editing a counter and tracking its changes next to the documentation demo](../../docs/public/devtools-chrome-side-panel.png)
 
 ## Install from source
 
-Use Node.js 24 and the pnpm version pinned in the root `package.json`. From the repository root, run
+This private workspace builds an unpacked Manifest V3 extension for Chrome 116 or later. No npm publishing step or popup script is required. Use Node.js 24 and the pnpm version pinned in the root `package.json`. From the repository root, run
 
 ```sh
 corepack enable
@@ -16,9 +16,15 @@ pnpm build:extension
 
 1. Open `chrome://extensions` and enable **Developer mode**.
 2. Click **Load unpacked** and select `packages/chrome-extension/dist`, the directory containing `manifest.json`.
-3. Open the application, open DevTools and select **View Models**. On narrow screens, check the **»** menu.
+3. Pin **MobX View Models** from Chrome's Extensions menu. Open your application and click the icon.
 
-After a rebuild, reload the extension on `chrome://extensions`, refresh the application page and reopen DevTools.
+The side panel follows the active tab in its window. Click the icon again to grant access to a new tab or after crossing origins. Chrome restricts extensions on internal pages such as `chrome://extensions`.
+
+To use DevTools, open it on the application and select **View Models**. On narrow screens, check the **»** menu.
+
+![Two stores and a live property editor in Chrome DevTools](../../docs/public/devtools-chrome.png)
+
+After a rebuild, reload the extension on `chrome://extensions` and reopen the panel.
 
 ## Inspect an application
 
@@ -49,9 +55,9 @@ Disconnecting removes the explicit name and Extras. A live store from the core o
 
 ## Implementation and tests
 
-The panel uses `chrome.devtools.inspectedWindow.eval` to run the locally bundled inspector in the page. Only visible row previews, suggestions and action results cross the boundary. The panel requests no host permissions and uses no content scripts or background worker. Display preferences live in extension storage.
+The service worker opens the side panel on a toolbar click. The extension uses `sidePanel`, `activeTab` and `scripting` with no permanent host access. The side panel runs the bundled inspector with `chrome.scripting.executeScript` in the active tab's main document. DevTools uses `chrome.devtools.inspectedWindow.eval` on its inspected page. Both render the same React UI and keep display preferences in the extension's local storage.
 
-Switching DevTools tabs releases subscriptions. When you return, the panel restores search, expansion and watched fields for each live store. History starts again from the current value. Navigation resets the session. The page also expires an idle session after ten seconds if DevTools closes unexpectedly.
+Switching away releases that panel's subscriptions. When you return, the panel restores search, expansion and watched fields for each live store. History starts again from the current value. The side panel retains drafts and history across same-document route changes. Loading a new document resets the session. The page expires an idle session after ten seconds if a panel closes unexpectedly.
 
 Run the following from the repository root to build and test the real extension in Chromium.
 

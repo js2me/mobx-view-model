@@ -64,7 +64,7 @@ export function Search({
         <input
           type="text"
           ref={input}
-          placeholder="Search by name, ID or property path"
+          placeholder="Search by name, ID or path"
           aria-label="Search ViewModels and properties"
           role="combobox"
           aria-expanded={visible}

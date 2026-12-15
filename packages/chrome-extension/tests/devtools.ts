@@ -70,10 +70,13 @@ export async function openPanel(cdp: CDPSession) {
     return !!id && tabs.selectTab(id, true);
   })()`);
   await expect.poll(() => select(true)).toBe(true);
+  return { select, ...(await panelControls(cdp, '/panel.html?devtools')) };
+}
+
+export async function panelControls(cdp: CDPSession, path: string) {
   const panel = await attach(
     cdp,
-    (url) =>
-      url.startsWith('chrome-extension://') && url.endsWith('/panel.html'),
+    (url) => url.startsWith('chrome-extension://') && url.endsWith(path),
   );
   const query = (selector: string) =>
     `document.querySelector(${JSON.stringify(selector)})`;
@@ -104,7 +107,6 @@ export async function openPanel(cdp: CDPSession) {
   })()`);
   return {
     panel,
-    select,
     exists,
     click,
     text,

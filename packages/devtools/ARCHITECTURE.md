@@ -27,19 +27,21 @@ Popup ViewModels own their DOM listeners and dispose them through `unmountSignal
 
 The two core configuration symbols remain independent. Only their store creation hooks are observed; devtools never replaces a host factory or copies defaults between core versions.
 
-## Chrome DevTools
+## Chrome extension
 
 `src/inspector.ts` is a separate ESM and CommonJS entry with its own declarations. `DevtoolsSession` keeps a `DevtoolsInspector` per selected source, so two stores can have the same VM IDs and independent expansion, drafts and watch histories. `StoreDiscovery` combines explicit registrations, the standalone popup, Vite's registry and core hooks by object identity. The popup registers its current inspector and marks its own UI store as internal.
 
 The extension bundles this entry into `page.js`. The application context retains live objects and executes row operations. `InspectorRequest` and `InspectorSnapshot` carry the viewport, suggestions, display settings and actions between the page and the React panel. Each action checks the row index and identity before execution. The panel serializes requests, coalesces viewport changes and drops requests from earlier navigations. It writes copied text to the clipboard and keeps preferences in its own origin.
 
-The extension starts a session on a matching page while its tab is visible. Hiding the tab calls `suspend()` to release all subscriptions and retain search, expansion and watched keys in a weak map. Navigation and inactivity dispose the session. The panel requests new snapshots while visible. The page contains no polling loop.
+Both surfaces share one React panel and one bundled inspector per page. DevTools uses `inspectedWindow.eval`. The toolbar action opens Chrome's side panel and grants temporary access through `activeTab`. The side panel checks the main document ID when the active tab or its loading status changes. It pins `scripting.executeScript` calls to that document, so a same-document route change preserves drafts and a reload cannot receive edits from the previous page.
+
+Each surface owns a separate `DevtoolsSession` and sends a fresh token on connection. Hiding a panel calls `suspend()` to release subscriptions and retain search, expansion and watched keys in a weak map. Leaving the document or exceeding the idle timeout disposes the session. The panel requests new snapshots while visible. The page contains no polling loop.
 
 ## Checks
 
 - `pnpm --filter mobx-view-model-devtools check` runs the package's Biome rules and TypeScript check.
 - `pnpm --filter mobx-view-model-devtools test` covers editing, history, disposal, VM nesting and window geometry.
-- `pnpm test:extension` builds the unpacked extension and exercises the real Chromium DevTools tab.
+- `pnpm test:extension` builds the unpacked extension and exercises the toolbar action, side panel and DevTools tab in Chromium.
 - `pnpm test:e2e` builds the packages and exercises the published bundles: core compatibility, search, editing, settings, layout, keyboard interaction and visual snapshots.
 
 ## Large-store inspection

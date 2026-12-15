@@ -99,7 +99,7 @@ footer[data-live="true"] .dot { background: var(--live); }
 .completion { pointer-events: none; white-space: pre; overflow: hidden; }
 .completion > span { visibility: hidden; }
 .search input[type="text"] { width: 100%; min-width: 0; outline: none; color: var(--ink); }
-.search input::placeholder { color: var(--muted); }
+.search input::placeholder { color: var(--muted); text-overflow: ellipsis; }
 .floating {
   position: absolute;
   z-index: 5;
@@ -212,4 +212,8 @@ footer[data-live="true"] .dot { background: var(--live); }
   header { padding: 0 5px; gap: 4px; }
   .tools { padding-right: 3px; }
   .floating { max-height: calc(100vh - 80px); }
+}
+@media (max-width: 440px) {
+  .suggestions { width: calc(100vw - 12px); }
+  .suggestions small { max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }

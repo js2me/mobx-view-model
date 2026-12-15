@@ -10,13 +10,18 @@ Open the floating **ViewModels** button on this site (or press `Ctrl+F12`) to tr
 
 ## Chrome DevTools extension
 
-The **View Models** tab lets you inspect multiple stores in Chrome DevTools. It works without the floating popup. Select a store, expand **Store data** or a ViewModel, then hover over a property to edit it, toggle a boolean, call a method or watch its history.
+Use the Chrome side panel to inspect your application while you work. You can also open the **View Models** tab in DevTools. Both use the same inspector and work without the floating popup.
 
-![Chrome DevTools with two stores, a ViewModel tree and a live count editor](/devtools-chrome.png)
+![The Chrome side panel showing the Documentation store, a counter editor and its change history](/devtools-chrome-side-panel.png)
 
 1. From the [repository](https://github.com/js2me/mobx-view-model) root, run `pnpm install` and `pnpm build:extension`.
-2. Open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**.
-3. Select `packages/chrome-extension/dist`. Open DevTools on your application and select **View Models**.
+2. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**.
+3. Select `packages/chrome-extension/dist`. Pin **MobX View Models** from Chrome's Extensions menu.
+4. Open the application and click the toolbar icon. The side panel follows the active tab. Click the icon again to grant temporary access on a new tab or after changing origins.
+
+Try it on this site. Select **Documentation**, expand **DocsDemoCounterVM** and watch `count`. Call `increment` to see the new value appear in the history. You can also expand **Store data**, edit properties and toggle booleans. Changes affect the running application.
+
+![Chrome DevTools with two stores, a ViewModel tree and a live count editor](/devtools-chrome.png)
 
 The current browser core exposes live stores created before you opened DevTools. The extension also uses the Vite plugin's store list. Older cores with only a creation hook expose the most recently announced store and later creations while the panel is open. For a custom name, extra data or a core without hooks, register each store in development.
 

@@ -1,7 +1,7 @@
 chrome.devtools.panels.create(
   'View Models',
   'icon.png',
-  'panel.html',
+  'panel.html?devtools',
   (panel) => {
     let content: Window | undefined;
     panel.onShown.addListener((win) => {

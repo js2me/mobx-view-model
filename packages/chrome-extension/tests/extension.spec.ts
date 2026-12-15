@@ -1,33 +1,6 @@
-import { resolve } from 'node:path';
-import { test as base, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test, url } from './browser';
 import { openPanel } from './devtools';
-
-const url = 'http://127.0.0.1:4193/';
-const extension = resolve(process.env.EXTENSION_DIR ?? 'dist');
-
-const test = base.extend({
-  context: async ({ playwright }, use) => {
-    const context = await playwright.chromium.launchPersistentContext('', {
-      channel: 'chromium',
-      headless: true,
-      viewport: null,
-      args: [
-        `--disable-extensions-except=${extension}`,
-        `--load-extension=${extension}`,
-        '--auto-open-devtools-for-tabs',
-        '--window-size=1600,1100',
-      ],
-    });
-    const errors: string[] = [];
-    context.on('weberror', (error) => errors.push(error.error().message));
-    try {
-      await use(context);
-      expect(errors).toEqual([]);
-    } finally {
-      await context.close();
-    }
-  },
-});
 
 test('inspects and edits live models from the Chrome DevTools tab', async ({
   context,

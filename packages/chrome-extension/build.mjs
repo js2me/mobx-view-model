@@ -1,12 +1,19 @@
 import { copyFile } from 'node:fs/promises';
 import { build } from 'vite';
+import { bridgeKey } from './src/bridge.ts';
 
 await build({
   base: './',
   build: {
     target: 'es2022',
     modulePreload: false,
-    rollupOptions: { input: ['devtools.html', 'panel.html'] },
+    rollupOptions: {
+      input: ['devtools.html', 'panel.html', 'src/background.ts'],
+      output: {
+        entryFileNames: ({ name }) =>
+          name === 'background' ? 'background.js' : 'assets/[name]-[hash].js',
+      },
+    },
   },
 });
 await copyFile('../../assets/logo.png', 'dist/icon.png');
@@ -18,6 +25,21 @@ await build({
   build: {
     target: 'es2022',
     emptyOutDir: false,
+    // Both clients can discover the same document at once. Run even the
+    // bundled imports just once and leave a legacy app's core marker alone.
+    rollupOptions: {
+      output: {
+        banner: `(() => {
+          if (globalThis[Symbol.for(${JSON.stringify(bridgeKey)})]) return;
+          const marker = Symbol.for('@view-model@');
+          const existed = Object.hasOwn(globalThis, marker);
+          try {`,
+        footer: `} finally {
+          if (!existed) Reflect.deleteProperty(globalThis, marker);
+        }
+        })();`,
+      },
+    },
     lib: {
       entry: 'src/page.ts',
       formats: ['iife'],

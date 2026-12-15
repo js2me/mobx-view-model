@@ -2,14 +2,8 @@ import type {
   InspectorRequest,
   InspectorSnapshot,
 } from 'mobx-view-model-devtools/inspector';
-import { bridgeKey } from './bridge';
-
-const bridge = `globalThis[Symbol.for(${JSON.stringify(bridgeKey)})]`;
-const probe = `(globalThis[Symbol.for('@view-model@')]?.hooks?.storeCreate ||
-  globalThis[Symbol.for('VIEW_MODELS_CONFIG')]?.hooks?.storeCreate ||
-  globalThis.__MOBX_VM_PLUGIN_STORES__?.length ||
-  globalThis.ViewModelDevtools?.instance?.inspector ||
-  globalThis[Symbol.for('mobx-view-model-devtools.sources')]?.size) ? "install" : null`;
+import { bridgeKey, inspectPage } from './bridge';
+import type { Target } from './target';
 
 function evaluate<T>(expression: string) {
   return new Promise<T>((resolve, reject) => {
@@ -31,51 +25,75 @@ let pageScript: string | undefined;
 
 /** One token per visible panel and navigation. Never replay mutations after a disconnect. */
 export class Connection {
-  private readonly token = JSON.stringify(crypto.randomUUID());
+  private readonly token = crypto.randomUUID();
   private closed = false;
 
-  async read(request: InspectorRequest): Promise<InspectorSnapshot | null> {
-    const args = `${this.token}, ${JSON.stringify(request)}`;
-    const result = await evaluate<InspectorSnapshot | 'install' | null>(
-      `${bridge}?.read(${args}) ?? (${probe})`,
-    );
-    if (result !== 'install') return result;
-    if (request.command) throw new Error('Page changed. Reconnecting…');
+  constructor(private readonly target: Target) {}
+
+  private async invoke(request: InspectorRequest | null) {
+    const args: Parameters<typeof inspectPage> = [
+      bridgeKey,
+      this.target === 'devtools' ? 'devtools' : 'side',
+      this.token,
+      request,
+    ];
+    if (this.target === 'devtools') {
+      return evaluate<ReturnType<typeof inspectPage>>(
+        `(${inspectPage})(...${JSON.stringify(args)})`,
+      );
+    }
+    const [frame] = await chrome.scripting.executeScript({
+      target: this.target,
+      world: 'MAIN',
+      func: inspectPage,
+      args,
+    });
+    if (frame?.result === undefined) throw new Error('Page did not respond');
+    return frame.result;
+  }
+
+  private async install() {
+    if (this.target !== 'devtools') {
+      await chrome.scripting.executeScript({
+        target: this.target,
+        world: 'MAIN',
+        files: ['page.js'],
+      });
+      return;
+    }
     if (!pageScript) {
       const response = await fetch(chrome.runtime.getURL('page.js'));
       if (!response.ok) throw new Error('Cannot load the bundled inspector');
       pageScript = await response.text();
     }
-    if (this.closed) return null;
-    // A legacy-only app must remain free to load its own current core later.
-    // The bundled core initializes its default marker during import.
-    return evaluate<InspectorSnapshot>(
-      `(() => {
-        if (!${bridge}) {
-          const marker = Symbol.for('@view-model@');
-          const existed = Object.hasOwn(globalThis, marker);
-          try {\n${pageScript}\n}
-          finally { if (!existed) Reflect.deleteProperty(globalThis, marker); }
-        }
-        return ${bridge}.open(${args});
-      })()`,
-    );
+    if (!this.closed) await evaluate(`${pageScript}\n; null`);
+  }
+
+  async read(request: InspectorRequest): Promise<InspectorSnapshot | null> {
+    let result = await this.invoke(request);
+    if (result === 'install' && !request.command && !this.closed) {
+      await this.install();
+      if (this.closed) return null;
+      result = await this.invoke(request);
+    }
+    if (result === 'expired' || result === 'install')
+      throw new Error('Page changed. Reconnecting…');
+    return result;
   }
 
   async copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
-    } catch {
-      // Focus may have moved to the app during the round trip. Chrome's
-      // console helper works in this case without a clipboard permission.
-      if (this.closed) throw new Error('Panel closed');
+    } catch (error) {
+      // Chrome's console helper is only available inside DevTools.
+      if (this.closed || this.target !== 'devtools') throw error;
       await evaluate(`copy(${JSON.stringify(text)}); null`);
     }
   }
 
   close() {
     this.closed = true;
-    void evaluate(`${bridge}?.close(${this.token}) ?? null`).catch(() => {
+    void this.invoke(null).catch(() => {
       // Navigation may already have removed the previous execution context.
     });
   }

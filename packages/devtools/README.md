@@ -23,9 +23,9 @@ A standalone devtools panel for inspecting and debugging your `ViewModel` instan
 
 ## [Read the docs →](https://js2me.github.io/mobx-view-model/other/dev-tools)
 
-## Chrome DevTools
+## Chrome extension
 
-The [Chrome extension](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension) adds a **View Models** tab. Run `pnpm build:extension` from the repository root and load `packages/chrome-extension/dist` as an unpacked extension in `chrome://extensions` with Developer mode enabled.
+The [Chrome extension](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension) provides a side panel and a **View Models** tab in DevTools. Run `pnpm build:extension` from the repository root and load `packages/chrome-extension/dist` as an unpacked extension in `chrome://extensions` with Developer mode enabled. Click the **MobX View Models** toolbar icon on your application to open the side panel and grant temporary access to that tab.
 
 ### Inspector API
 

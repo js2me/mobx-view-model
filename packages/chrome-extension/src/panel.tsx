@@ -11,7 +11,7 @@ import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Row } from './row';
 import { Search } from './search';
-import { Settings, usePreferences } from './settings';
+import { Settings, usePreferences, useTheme } from './settings';
 import { ROW_HEIGHT, useInspector } from './use-inspector';
 import './panel.css';
 
@@ -20,10 +20,7 @@ function Panel() {
   const { snapshot, send, viewport, error, notice } = useInspector(preferences);
   const sources = snapshot?.sources ?? [];
   const selected = sources.find((source) => source.id === snapshot?.sourceId);
-  const theme =
-    preferences.theme === 'auto'
-      ? chrome.devtools.panels.themeName
-      : preferences.theme;
+  const theme = useTheme(preferences.theme);
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
