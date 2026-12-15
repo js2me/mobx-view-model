@@ -4,7 +4,7 @@ layout: home
 
 hero:
   name: '@{packageJson.name}'
-  text: '⚡ Clean MVVM for React / Solid + MobX ⚡'
+  text: '⚡ MVVM for React, Solid and Vue with MobX ⚡'
   image:
     src: /logo.png
   actions:

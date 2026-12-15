@@ -1,4 +1,5 @@
 import type { Class, Maybe } from 'yummies/types';
+import type { _internals } from '../internals.js';
 import type {
   ViewModelCreateConfig,
   ViewModelGenerateIdConfig,
@@ -106,6 +107,9 @@ export interface ViewModelStore<VMBase extends AnyViewModel = AnyViewModel> {
    * @param anchors - The anchors to link.
    */
   link(VM: Class<VMBase>, ...anchors: Maybe<unknown>[]): void;
+
+  /** @internal Prepare to undo only new anchor links if model setup fails. */
+  [_internals.prepareAnchorRollback]?(VM: Class<VMBase>, anchors: unknown[]): () => void;
 
   /**
    * [**Documentation**](https://js2me.github.io/mobx-view-model/api/view-model-store/interface#unlink)

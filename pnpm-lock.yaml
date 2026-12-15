@@ -534,6 +534,29 @@ importers:
         version: 6.0.3
     publishDirectory: dist
 
+  packages/vue:
+    dependencies:
+      mobx-view-model:
+        specifier: workspace:*
+        version: link:../core/dist
+      yummies:
+        specifier: ^7.23.2
+        version: 7.23.2(mobx@6.16.1)(react@19.3.1)
+    devDependencies:
+      '@vue/server-renderer':
+        specifier: ^3.5.0
+        version: 3.5.45
+      jsdom:
+        specifier: ^26.1.0
+        version: 26.1.0
+      mobx:
+        specifier: ^6.12.4 || ^7.0.0
+        version: 6.16.1
+      vue:
+        specifier: ^3.5.0
+        version: 3.5.45(typescript@6.0.3)
+    publishDirectory: dist
+
   tests/react-regressions/react18:
     dependencies:
       mobx:

@@ -14,6 +14,8 @@ if (process.env.NODE_ENV !== 'production') {
 const key = '@view-model@';
 
 const marker = Symbol.for(key);
+const setComponentProps = Symbol.for(`${key}/set-component-props`);
+const prepareAnchorRollback = Symbol.for(`${key}/prepare-anchor-rollback`);
 
 export const _internals = {
   key,
@@ -21,6 +23,8 @@ export const _internals = {
   noop,
   isClient,
   marker,
+  setComponentProps: setComponentProps as typeof setComponentProps,
+  prepareAnchorRollback: prepareAnchorRollback as typeof prepareAnchorRollback,
   comparer: {
     shallow: isShallowEqual,
     strict: annotation.comparer.structural,

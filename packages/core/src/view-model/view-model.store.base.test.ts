@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Maybe } from 'yummies/types';
 import type { ViewModelsConfig } from '../config/types.js';
+import { _internals } from '../internals.js';
 import { isViewModel } from '../utils/typeguards.js';
 import { ViewModelBaseMock } from './view-model.base.test.js';
 import { ViewModelStoreBase } from './view-model.store.base.js';
@@ -58,6 +59,24 @@ export class ViewModelStoreBaseMock extends ViewModelStoreBase {
 }
 
 describe('ViewModelStoreBase', () => {
+  it('rolls back only new links still assigned to the failed model class', () => {
+    const store = new ViewModelStoreBaseMock();
+    class Replacement extends ViewModelBaseMock {}
+    const prior = {};
+    const fresh = {};
+    const reassigned = {};
+    const anchors = [prior, fresh, reassigned];
+    store.link(ViewModelBaseMock, prior);
+    const rollback = store[_internals.prepareAnchorRollback](ViewModelBaseMock, anchors);
+    store.link(ViewModelBaseMock, ...anchors);
+    store.unlink(reassigned);
+    store.link(Replacement, reassigned);
+    rollback();
+    expect(store._linkedAnchorVMClasses.get(prior)).toBe(ViewModelBaseMock);
+    expect(store._linkedAnchorVMClasses.has(fresh)).toBe(false);
+    expect(store._linkedAnchorVMClasses.get(reassigned)).toBe(Replacement);
+  });
+
   it('has clean method', () => {
     const vmStore = new ViewModelStoreBaseMock();
     expect(vmStore.clean).toBeDefined();

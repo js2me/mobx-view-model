@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AnyObject, EmptyObject } from 'yummies/types';
 
+import { _internals } from '../internals.js';
 import { ViewModelBase } from './view-model.base.js';
 import type { InferViewModelParams } from './view-model.base.types.js';
 import type {
@@ -82,6 +83,28 @@ export class ViewModelBaseMock<
 }
 
 describe('ViewModelBase', () => {
+  it('observes component prop replacements without wrapping the props object', () => {
+    class Model extends ViewModelBase<EmptyObject, null, { label: string }> {
+      get componentProps() {
+        return this.props;
+      }
+    }
+    const initial = { label: 'initial' };
+    const current = { label: 'current' };
+    const model = new Model({ id: 'test', payload: {}, props: initial });
+    const changed = vi.fn();
+    const dispose = reaction(() => model.componentProps, changed);
+    try {
+      expect(model[_internals.setComponentProps](current)).toBe(initial);
+      expect(model.componentProps).toBe(current);
+      expect(changed).toHaveBeenCalledOnce();
+      model[_internals.setComponentProps](current);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      dispose();
+    }
+  });
+
   it('create instance', () => {
     const vm = new ViewModelBaseMock();
     expect(vm).toBeDefined();

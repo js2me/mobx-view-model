@@ -4,9 +4,10 @@
 
 ## Requirements  
 
-- [`MobX`](https://mobx.js.org) **^6.12.4**
+- [`MobX`](https://mobx.js.org) **^6.12.4** or **^7.0.0**
 - For **React**: [`React`](https://react.dev) and `react-dom` **^18 or ^19**, `mobx-react-lite` **^4.0.7**, and [`mobx-view-model-react`](https://www.npmjs.com/package/mobx-view-model-react)
 - For **SolidJS**: [`solid-js`](https://www.solidjs.com) **^1.9.9**, [`mobx-solid`](https://www.npmjs.com/package/mobx-solid) **^0.3.1**, and [`mobx-view-model-solid`](https://www.npmjs.com/package/mobx-view-model-solid)
+- For **Vue**, use [`vue`](https://vuejs.org) **^3.5.0** and [`mobx-view-model-vue`](/vue/integration).
 
 ## Installation
 
@@ -38,7 +39,13 @@ Solid bindings:
 pnpm add mobx-view-model-solid mobx-solid solid-js
 ```
 
-The React and Solid examples below use MobX decorators; see [MobX decorators](/introduction/decorators) for build setup and an alternative without decorators.
+Install the Vue bindings with Vue 3.5 or later.
+
+```bash
+pnpm add mobx-view-model-vue vue
+```
+
+The examples below use MobX decorators. See [MobX decorators](/introduction/decorators) for build setup and an alternative without decorators.
 
 ## Writing your first ViewModel
 
@@ -111,3 +118,25 @@ export const PetCard = withViewModel(PetCardVM, ({ model }) => {
 ```
 
 See the full [SolidJS integration guide](/solid/integration).
+
+## Integration with Vue
+
+```ts
+import { h } from 'vue';
+import { withViewModel } from 'mobx-view-model-vue';
+import { PetCardVM } from './model';
+
+export const PetCard = withViewModel(PetCardVM, ({ model }) =>
+  h('div', [
+    h('span', `Pet name: ${model.petName}`),
+    h('input', {
+      value: model.petName,
+      onInput: (event: Event) => {
+        model.setPetName((event.target as HTMLInputElement).value);
+      },
+    }),
+  ]),
+);
+```
+
+Render `<PetCard />` in a Vue template. The wrapper tracks MobX reads and manages the model lifecycle. See the [Vue integration guide](/vue/integration).

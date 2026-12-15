@@ -1,4 +1,5 @@
 import type { AnyObject, EmptyObject, MaybePromise } from 'yummies/types';
+import type { _internals } from '../internals.js';
 
 import type {
   AnyViewModel,
@@ -18,6 +19,8 @@ export interface ViewModel<
 > {
   /** [**Documentation**](https://js2me.github.io/mobx-view-model/api/view-models/interface#vm-viewmodelinfo) */
   readonly vm: ViewModelInfo;
+  /** @internal Used by framework bindings when reusing a model from a store. */
+  [_internals.setComponentProps]?(props: AnyObject): AnyObject;
 
   /** [**Documentation**](https://js2me.github.io/mobx-view-model/api/view-models/interface#id-string) */
   readonly id: string;
