@@ -8,17 +8,17 @@ import { useInsertionEffect } from 'react';
 
 type VmInstance = AnyViewModel | AnyViewModelSimple;
 
-type Ownership = { count: number; store: ViewModelStore | null; committed: boolean };
+type Ownership = { count: number; store?: ViewModelStore; id?: string; committed: boolean };
 const owners = new WeakMap<VmInstance, Ownership>();
 
 export function releaseVm(vm: VmInstance): void {
   const ownership = owners.get(vm);
   if (!ownership || --ownership.count > 0) return;
   owners.delete(vm);
-  const { store } = ownership;
+  const { store, id } = ownership;
   // The store may already have replaced this ID with a different instance.
   runInAction(() => {
-    if (store && (vm.id == null || store.get(vm.id) === vm)) store.unmount(vm);
+    if (store && (id == null || store.get(id) === vm)) store.unmount(vm);
     else vm.unmount?.();
   });
 }
@@ -60,23 +60,25 @@ export const usePendingOwner = timers
     }
   : () => {};
 
-function retainVm(vm: VmInstance, store: ViewModelStore | null) {
+function retainVm(vm: VmInstance) {
   let ownership = owners.get(vm);
   if (!ownership) {
-    ownership = { count: 0, store, committed: false };
+    ownership = { count: 0, committed: false };
     owners.set(vm, ownership);
-  } else if (store) {
-    ownership.store = store;
   }
   ownership.count++;
   return ownership;
 }
 
 /** Returns true only for the first commit, even with several pending renders. */
-export function acquireVm(vm: VmInstance, store: ViewModelStore | null, pendingOwner?: object): boolean {
-  const ownership = pendingOwner && pendingOwners.unregister(pendingOwner)
+export function acquireVm(vm: VmInstance, store: ViewModelStore | null, pendingOwner?: object, id?: string): boolean {
+  const ownership = !store && pendingOwner && pendingOwners.unregister(pendingOwner)
     ? owners.get(vm)!
-    : retainVm(vm, store);
+    : retainVm(vm);
+  if (store) {
+    ownership.store = store;
+    ownership.id = id ?? vm.id;
+  }
   if (ownership.committed) return false;
   ownership.committed = true;
   return true;
@@ -84,7 +86,7 @@ export function acquireVm(vm: VmInstance, store: ViewModelStore | null, pendingO
 
 /** A factory may return a shared instance. Only its first owner may initialize it. */
 export function registerUnconfirmed(vm: VmInstance, owner: object): boolean {
-  const ownership = retainVm(vm, null);
+  const ownership = retainVm(vm);
   pendingOwners.register(owner, vm, owner);
   return ownership.count === 1;
 }

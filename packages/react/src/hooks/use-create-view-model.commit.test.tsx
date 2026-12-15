@@ -38,6 +38,27 @@ const createFixture = () => {
 
 afterEach(cleanup);
 
+test('a simple VM keeps its own ID but is looked up and released by its store key', () => {
+  const store = new ViewModelStoreBase();
+  const disposed = vi.fn();
+  class Plain {
+    id = 'domain-id';
+    unmount = disposed;
+  }
+  const Page = () => {
+    const model = useCreateViewModel(Plain, {}, { VM: Plain, id: 'page', payload: {} });
+    return <span>{model.id}</span>;
+  };
+  const view = render(<ViewModelsProvider value={store}><Page /></ViewModelsProvider>);
+  expect(view.container.textContent).toBe('domain-id');
+  expect(store.get(Plain)).toBe(store.get('page'));
+  expect(store.getIds(Plain)).toEqual(['page']);
+  view.unmount();
+  expect(store.get('page')).toBeNull();
+  expect(store.getIds(Plain)).toEqual([]);
+  expect(disposed).toHaveBeenCalledTimes(1);
+});
+
 test('store observers see one update for registration and synchronous mount', () => {
   const store = new ViewModelStoreBase();
   const states: string[] = [];

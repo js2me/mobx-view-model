@@ -32,6 +32,9 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
     Class<VMBase> | Class<AnyViewModelSimple>,
     string[]
   >;
+  // Simple VMs can supply their own ID. Only allocate this index when the
+  // registration key differs, leaving the instance's public ID intact.
+  private registrationIds?: WeakMap<object, string>;
   public vmConfig: ViewModelsConfig;
   public resource: ViewModelStoreConfig['resource'];
 
@@ -59,8 +62,13 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
     config: ViewModelCreateConfig<any>,
   ): void {
     this.link(config.VM, ...(config.anchors ?? []));
-    this.viewModels.set(config.id, instance!);
-    this.attachVMConstructor(instance);
+    if (instance.id !== config.id) {
+      (this.registrationIds ??= new WeakMap()).set(instance, config.id);
+    } else {
+      this.registrationIds?.delete(instance);
+    }
+    this.viewModels.set(config.id, instance);
+    this.attachVMConstructor(instance, config.id);
 
     instance.init?.({ ...config, viewModels: this });
   }
@@ -93,10 +101,12 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
   }
 
   unmount(instance: VMBase | AnyViewModelSimple) {
+    const id = this.registrationIds?.get(instance) ?? instance.id;
     instance.unmount?.();
-    this.dettachVMConstructor(instance);
-    if (instance.id) {
-      this.viewModels.delete(instance.id);
+    this.registrationIds?.delete(instance);
+    if (id != null && this.viewModels.get(id) === instance) {
+      this.dettachVMConstructor(instance, id);
+      this.viewModels.delete(id);
     }
   }
 
@@ -252,9 +262,8 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
   /**
    * Indexes the instance id by its class so `get(CartPageVM)` / `useViewModel(CartPageVM)` work.
    */
-  protected attachVMConstructor(model: VMBase | AnyViewModelSimple) {
+  protected attachVMConstructor(model: VMBase | AnyViewModelSimple, modelId = model.id!) {
     const constructor = (model as any).constructor as Class<any, any>;
-    const modelId = model.id!;
     const vmIds = this.viewModelIdsByClasses.get(constructor);
 
     if (vmIds) {
@@ -266,13 +275,13 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
     }
   }
 
-  protected dettachVMConstructor(model: VMBase | AnyViewModelSimple) {
+  protected dettachVMConstructor(model: VMBase | AnyViewModelSimple, modelId = model.id!) {
     const constructor = (model as any).constructor as Class<any, any>;
 
     if (this.viewModelIdsByClasses.has(constructor)) {
       const vmIds = this.viewModelIdsByClasses
         .get(constructor)!
-        .filter((it) => it !== model.id);
+        .filter((it) => it !== modelId);
 
       if (vmIds.length > 0) {
         this.viewModelIdsByClasses.set(constructor, vmIds);
@@ -283,6 +292,7 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
   }
 
   clean(): void {
+    this.registrationIds = undefined;
     this.viewModels.clear();
     this.linkedAnchorVMClasses.clear();
     this.viewModelIdsByClasses.clear();

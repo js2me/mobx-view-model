@@ -46,6 +46,36 @@ describe('ViewModelSimple', () => {
   });
 
   describe('work with vm store', () => {
+    it('indexes a custom factory instance by registration key without changing its ID', () => {
+      const vmStore = new ViewModelStoreBaseMock();
+      const vm = vmStore.define({
+        id: 'store-key',
+        VM: ViewModelSimpleImpl,
+        payload: { test: 1 },
+        factory: () => new ViewModelSimpleImpl('custom-id'),
+      });
+
+      expect(vm.id).toBe('custom-id');
+      expect(vmStore.get(ViewModelSimpleImpl)).toBe(vm);
+      expect(vmStore.getIds(ViewModelSimpleImpl)).toEqual(['store-key']);
+      vmStore.unmount(vm);
+      expect(vmStore.get('store-key')).toBeNull();
+      expect(vmStore.getIds(ViewModelSimpleImpl)).toEqual([]);
+    });
+
+    it('keeps a replacement connected during the previous instance’s cleanup', () => {
+      const vmStore = new ViewModelStoreBaseMock();
+      const config = { id: 'page', VM: ViewModelSimpleImpl, payload: { test: 1 } };
+      const first = vmStore.define(config);
+      const replacement = new ViewModelSimpleImpl('next');
+      first.spies.unmount.mockImplementation(() => vmStore.connect(replacement, config));
+      vmStore.unmount(first);
+      expect(vmStore.get('page')).toBe(replacement);
+      expect(vmStore.get(ViewModelSimpleImpl)).toBe(replacement);
+      vmStore.unmount(replacement);
+      expect(vmStore.getIds(ViewModelSimpleImpl)).toEqual([]);
+    });
+
     it('assigns the generated id to a simple VM without an id', () => {
       class IdlessSimpleVM implements ViewModelSimple {
         id?: string;

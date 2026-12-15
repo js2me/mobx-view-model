@@ -242,7 +242,7 @@ export function useViewModelState(
       isSSR,
       // Publish registration and synchronous mount in one MobX transaction.
       mount: () => runInAction(() => {
-        const firstOwner = acquireVm(model, viewModels, viewModels ? undefined : cache);
+        const firstOwner = acquireVm(model, viewModels, cache, config.id);
         try {
           if (viewModels) commitStagedViewModel(viewModels, config, model);
           if (firstOwner) state.promise = mountLifecycle(model);
