@@ -2,6 +2,7 @@ import type {
   AnyViewModel,
   AnyViewModelSimple,
   ViewModelCreateConfig,
+  ViewModelResource,
   ViewModelStore,
 } from 'mobx-view-model';
 import { runInAction } from 'mobx';
@@ -97,15 +98,13 @@ const createRenderPhaseStore = (
   });
 };
 
+/** Stage a new client VM after resolving its store ID and checking committed entries. */
 export const stageViewModel = (
   store: ViewModelStore,
   config: ViewModelCreateConfig<any>,
   owner: object,
+  resource?: ViewModelResource,
 ): VmInstance => {
-  config.id = store.generateId(config);
-  const existing = store.get(config.id) as VmInstance | null;
-  if (existing) return existing;
-
   let stagedStore = stagedStores.get(store);
   if (!stagedStore) {
     const entries = new Map<string, StagedVm>();
@@ -118,8 +117,12 @@ export const stageViewModel = (
     stagedStores.set(store, stagedStore);
   }
   const staged = stagedStore.entries.get(config.id);
-  if (staged) return staged.vm;
+  if (staged) {
+    config.data = staged.config.data;
+    return staged.vm;
+  }
 
+  if (resource) config.data = resource.read(config.id);
   const vm = store.create({
     ...config,
     viewModels: stagedStore.renderStore,
@@ -138,8 +141,8 @@ export const commitStagedViewModel = (
   const stagedStore = stagedStores.get(store);
   if (stagedStore?.entries.get(config.id)?.vm === vm) {
     stagedStore.entries.delete(config.id);
+    stagedVmRegistry?.unregister(vm);
   }
-  stagedVmRegistry?.unregister(vm);
 
   // Two committed fibers may share an explicit ID and the same staged VM.
   // connect() invokes init(), so it must run only for the first commit.

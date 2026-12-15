@@ -178,36 +178,45 @@ export function useViewModelState(
   if (!state) {
     const isClient = _internals.isClient;
     const isSSR = viewModelsConfig.mode === 'ssr';
-    const explicitId = rawCfg?.id as string | null | undefined;
-    const vmId = explicitId ?? (isProd ? reactId : `${reactId}:${VM.name}`);
-    const existing = viewModels?.get(vmId) as VmInstance | null;
-    const data = existing
-      ? (existing as { vm?: { data?: any } }).vm?.data
-      : (viewModels?.resource ?? viewModelsConfig.resource)?.read(vmId);
-
+    let bindAfterCommit = false;
     let config!: ViewModelCreateConfig<any>;
     const model: VmInstance = runInAction(() => {
       config = {
         ...rawCfg,
-        id: vmId,
+        id: rawCfg?.id ?? (isProd ? reactId : `${reactId}:${VM.name}`),
         payload,
-        data,
+        data: undefined,
         VM,
         viewModels,
         parentViewModel,
         ctx: rawCfg?.ctx ?? emptyObject,
         props: props ?? rawCfg?.props,
       };
+      // One untracked lookup. An observer creating its own VM must not
+      // subscribe to the store entry that the commit is about to add.
+      const resource = viewModels?.resource ?? viewModelsConfig.resource;
       if (viewModels) {
-        return isClient
-          ? stageViewModel(viewModels, config, cache)
-          : viewModels.define(config);
+        config.id = viewModels.generateId(config);
+        const existing = viewModels.get(config.id);
+        if (existing) {
+          bindAfterCommit = isClient;
+          if (isViewModel(existing)) config.data = existing.vm.data;
+          return existing;
+        }
+        if (isClient) return stageViewModel(viewModels, config, cache, resource);
+      }
+
+      config.data = resource?.read(config.id);
+      if (viewModels) {
+        // The server has no commit effects. define() would regenerate the ID.
+        const instance = viewModels.create(config);
+        viewModels.connect(instance, config);
+        return instance;
       }
       const instance = config.factory?.(config) ?? viewModelsConfig.factory(config);
       instance.init?.({ ...config, viewModels: undefined } as any);
       return instance;
     });
-    const bindAfterCommit = isClient && viewModels?.get(config.id) === model;
     let lifecycleResult;
     if (isClient) {
       if (!bindAfterCommit) bindModel(model, payload, parentViewModel);
@@ -228,14 +237,11 @@ export function useViewModelState(
       promise: lifecycleResult,
       isSSR,
       mount: () => {
-        if (firstClientCommit && viewModels) {
-          commitStagedViewModel(viewModels, config, model);
-        }
-
-        if (viewModels && !viewModels.has(model.id ?? config.id)) {
-          runInAction(() => {
-            viewModels.define({ ...config, factory: () => model });
-          });
+        if (viewModels) {
+          if (firstClientCommit) commitStagedViewModel(viewModels, config, model);
+          else if (!viewModels.has(config.id)) {
+            runInAction(() => viewModels.connect(model, config));
+          }
         }
 
         acquireVm(model, viewModels, firstClientCommit && !viewModels ? cache : undefined);
