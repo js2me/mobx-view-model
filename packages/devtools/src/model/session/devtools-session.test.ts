@@ -1,0 +1,301 @@
+// @vitest-environment jsdom
+import { observable, runInAction } from 'mobx';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPubSub } from 'yummies/complex';
+import {
+  DevtoolsSession,
+  type DevtoolsSource,
+  type InspectorCommand,
+  type InspectorSnapshot,
+  registerDevtoolsSource,
+  type ViewModelStoreSource,
+} from '../../inspector';
+import { internalStore } from '../connection/store-discovery';
+
+let session: DevtoolsSession;
+const cleanup: VoidFunction[] = [];
+
+beforeEach(() => {
+  session = new DevtoolsSession();
+});
+afterEach(() => {
+  session.destroy();
+  for (const dispose of cleanup.splice(0)) dispose();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function connect(source: DevtoolsSource) {
+  const dispose = registerDevtoolsSource(source);
+  cleanup.push(dispose);
+  return dispose;
+}
+
+function store(...models: { id: string }[]) {
+  const viewModels = new Map(models.map((vm) => [vm.id, vm]));
+  return {
+    viewModels,
+    getIds: () => [...viewModels.keys()],
+    get: (id: string) => viewModels.get(id),
+  };
+}
+
+function row(snapshot: InspectorSnapshot, label: string) {
+  const match = snapshot.rows.find((item) => item.label === label);
+  if (!match) throw new Error(`No row for ${label}`);
+  return match;
+}
+
+function perform(
+  snapshot: InspectorSnapshot,
+  label: string,
+  action: Extract<InspectorCommand, { type: 'row' }>['action'],
+  content?: string,
+) {
+  const { id, index } = row(snapshot, label);
+  return session.read({
+    sourceId: snapshot.sourceId,
+    command: { type: 'row', id, index, action, content },
+  });
+}
+
+it('keeps identities and watches isolated between stores and rejects stale VM actions', () => {
+  const one = observable({ id: 'same', enabled: false });
+  const two = observable({ id: 'same', enabled: false });
+  const first = store(one);
+  const release = connect({ store: first, name: 'First' });
+  connect({ store: store(two), name: 'Second' });
+  const initial = session.read();
+  expect(initial.sources.map(({ name }) => name)).toEqual(['First', 'Second']);
+  const watching = perform(initial, 'enabled', 'watch');
+  expect(row(watching, 'watch history (1)')).toBeDefined();
+  const second = session.read({ sourceId: initial.sources[1].id });
+  expect(second.rows.some(({ kind }) => kind === 'historyHeader')).toBe(false);
+  perform(second, 'enabled', 'toggle');
+  expect(two.enabled).toBe(true);
+  expect(one.enabled).toBe(false);
+  runInAction(() => {
+    one.enabled = true;
+  });
+  const back = session.read({ sourceId: initial.sourceId });
+  expect(row(back, 'watch history (2)')).toBeDefined();
+  const replacement = { id: 'same', enabled: false };
+  first.viewModels.set('same', replacement);
+  const stale = perform(back, 'enabled', 'toggle');
+  expect(stale.notifications.join()).toContain('Row changed');
+  expect(replacement.enabled).toBe(false);
+  release();
+  expect(session.read().sources.map(({ name }) => name)).toEqual(['Second']);
+});
+
+it('returns transport-safe values, runs live editors and keeps failed drafts open', () => {
+  const model = {
+    id: 'account',
+    value: 1,
+    bigint: 49n,
+    token: Symbol('local'),
+    settings: { theme: 'dark' },
+    self: {} as unknown,
+    get blocked() {
+      throw new Error('unavailable');
+    },
+    add(n: number) {
+      this.value += n;
+    },
+  };
+  model.self = model;
+  connect({ store: store(model) });
+  let view = session.read();
+  expect(() => JSON.stringify(view)).not.toThrow();
+  expect(row(view, 'blocked').value).toContain('Inaccessible');
+  expect(row(view, 'bigint').value).toBe('49n');
+  view = perform(view, 'settings', 'expand');
+  view = perform(view, 'theme', 'edit');
+  expect(row(view, 'theme').editor?.content).toBe('"dark"');
+  view = perform(view, 'theme', 'apply', '"light"');
+  expect(model.settings.theme).toBe('light');
+  expect(perform(view, 'theme', 'copy').copyText).toBe('"light"');
+  view = perform(view, 'add', 'call');
+  view = perform(view, 'add', 'submitCall', 'bad(');
+  expect(view.notifications[0]).toContain('Failed to call');
+  expect(row(view, 'add').editor?.isFunctionCall).toBe(true);
+  view = perform(view, 'add', 'submitCall', '4');
+  expect(model.value).toBe(5);
+  expect(row(view, 'value').value).toBe('5');
+  expect(row(view, 'add').editor).toBeUndefined();
+  model.value = 6;
+  expect(row(session.read(), 'value').value).toBe('6');
+  model.value = 7;
+  const refreshed = session.read({ command: { type: 'refresh' } });
+  expect(row(refreshed, 'value').value).toBe('7');
+});
+
+it('shares Map, Set and watch history actions with the popup', () => {
+  const extras = observable({
+    balance: 3,
+    map: new Map([['alpha', 1]]),
+    roles: new Set(['user']),
+  });
+  connect({ extras });
+  let view = session.read();
+  view = perform(view, 'map', 'expand');
+  view = perform(view, '"alpha" ⇒', 'edit');
+  view = perform(view, '"alpha" ⇒', 'apply', '7');
+  expect(extras.map.get('alpha')).toBe(7);
+  view = perform(view, 'roles', 'expand');
+  view = perform(view, '0', 'edit');
+  view = perform(view, '0', 'apply', '"admin"');
+  expect([...extras.roles]).toEqual(['admin']);
+  view = perform(view, 'balance', 'watch');
+  view = perform(view, 'balance', 'edit');
+  view = perform(view, 'balance', 'apply', '12');
+  expect(extras.balance).toBe(12);
+  expect(
+    view.rows
+      .filter((entry) => entry.kind === 'history')
+      .map((entry) => entry.value),
+  ).toEqual(['3', '12']);
+  view = perform(view, 'watch history (2)', 'clearHistory');
+  expect(row(view, 'watch history (0)')).toBeDefined();
+  view = perform(view, 'balance', 'watch');
+  expect(view.rows.some((entry) => entry.kind === 'historyHeader')).toBe(false);
+});
+
+it('tracks in-place changes to expanded plain collections and object keys', () => {
+  const extras = {
+    settings: { country: 'UK' } as Record<string, string>,
+    names: ['Alice'],
+    prices: new Map([['product', 2]]),
+    roles: new Set(['admin']),
+  };
+  connect({ extras });
+  let view = session.read();
+  for (const label of Object.keys(extras))
+    view = perform(view, label, 'expand');
+  extras.settings.locale = 'en';
+  extras.names.push('Ben');
+  extras.prices.set('product', 12);
+  extras.prices.set('shipping', 4);
+  extras.roles.delete('admin');
+  extras.roles.add('guest');
+  view = session.read();
+  expect(row(view, 'locale').value).toBe('"en"');
+  expect(row(view, '1').value).toBe('"Ben"');
+  expect(row(view, '"product" ⇒').value).toBe('12');
+  expect(row(view, '"shipping" ⇒').value).toBe('4');
+  expect(view.rows.some(({ value }) => value === '"guest"')).toBe(true);
+  extras.prices.set('shipping', 8);
+  expect(row(session.read(), '"shipping" ⇒').value).toBe('8');
+  extras.prices.delete('product');
+  view = session.read({ command: { type: 'refresh' } });
+  expect(view.rows.some(({ label }) => label === '"product" ⇒')).toBe(false);
+  expect(row(view, '"shipping" ⇒').value).toBe('8');
+});
+
+it('keeps the viewport lazy, resolves paths and suggestions and does not touch page storage', () => {
+  vi.useFakeTimers();
+  const values = Array.from({ length: 400 }, (_, i) => ({
+    id: `item-${i}`,
+    account: { currency: 'EUR' },
+  }));
+  connect({ store: store(...values) });
+  let view = session.read({ count: 5 });
+  expect(view.rows).toHaveLength(5);
+  expect(view.total).toBe(401);
+  view = session.read({ start: 391, count: 5 });
+  expect(view.rows[0].value).toBe('item-390');
+  view = session.read({ command: { type: 'search', text: 'item-399' } });
+  vi.advanceTimersByTime(200);
+  expect(session.read().rows[0].value).toBe('item-399');
+  view = session.read({ command: { type: 'search', text: 'account.' } });
+  expect(view.suggestions[0].value).toBe('currency');
+  view = session.read({ command: { type: 'suggest', index: 0 } });
+  expect(view.searchText).toBe('account.currency');
+  expect(row(view, 'currency').value).toBe('"EUR"');
+  session.destroy();
+  expect(localStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(() => session.read()).toThrow('closed');
+});
+
+it('edits store data separately from VM properties and extras', () => {
+  const source = Object.assign(store({ id: 'account' }), { region: 'US' });
+  connect({ store: source, extras: { region: 'other' } });
+  let view = session.read();
+  expect(row(view, 'Store data').expanded).toBe(false);
+  expect(row(view, 'region').value).toBe('"other"');
+  view = perform(view, 'Store data', 'expand');
+  expect(row(view, 'region').value).toBe('"US"');
+  view = perform(view, 'region', 'edit');
+  view = perform(view, 'region', 'apply', '"UK"');
+  expect(source.region).toBe('UK');
+  expect(
+    view.rows
+      .filter(({ label }) => label === 'region')
+      .map(({ value }) => value),
+  ).toEqual(['"UK"', '"other"']);
+});
+
+it('restores search, expansion and watch selection after releasing a hidden viewport', () => {
+  vi.useFakeTimers();
+  const vm = observable({ id: 'item', preferences: { currency: 'USD' } });
+  connect({ store: store(vm) });
+  let view = perform(session.read(), 'preferences', 'expand');
+  view = perform(view, 'currency', 'watch');
+  view = session.read({ command: { type: 'search', text: 'preferences' } });
+  session.suspend();
+  expect(vi.getTimerCount()).toBe(0);
+  runInAction(() => {
+    vm.preferences.currency = 'EUR';
+  });
+  const resumed = session.read();
+  expect(resumed.sourceId).toBe(view.sourceId);
+  expect(resumed.searchText).toBe('preferences');
+  expect(row(resumed, 'preferences').expanded).toBe(true);
+  expect(row(resumed, 'currency').value).toBe('"EUR"');
+  vi.advanceTimersByTime(200);
+  expect(row(session.read(), 'watch history (1)')).toBeDefined();
+  expect(perform(view, 'currency', 'edit').notifications.join()).toContain(
+    'Row changed',
+  );
+});
+
+it('collects legacy announcements between reads and releases the subscription', () => {
+  const key = Symbol.for('VIEW_MODELS_CONFIG');
+  const storeCreate = createPubSub<[ViewModelStoreSource]>();
+  const previous = Reflect.get(globalThis, key);
+  Reflect.set(globalThis, key, { hooks: { storeCreate } });
+  cleanup.push(() => Reflect.set(globalThis, key, previous));
+  storeCreate(store({ id: 'first' }));
+  expect(session.read().sources).toHaveLength(1);
+  storeCreate(store({ id: 'second' }));
+  storeCreate(store({ id: 'third' }));
+  const own = store({ id: 'devtools' });
+  Reflect.set(own, 'constructor', { [internalStore]: true });
+  storeCreate(own);
+  expect(session.read().sources).toHaveLength(3);
+  expect(storeCreate.subs).toHaveLength(1);
+  session.destroy();
+  expect(storeCreate.subs).toHaveLength(0);
+});
+
+it('combines Vite, standalone and explicit sources without duplicating or opening a popup', () => {
+  const one = store({ id: 'first' });
+  const two = store({ id: 'second' });
+  const own = store({ id: 'devtools' });
+  const define = vi.fn();
+  vi.stubGlobal('__MOBX_VM_PLUGIN_STORES__', [one, two, own, one, {}]);
+  vi.stubGlobal('ViewModelDevtools', {
+    define,
+    instance: {
+      vmStore: own,
+      inspector: { store: one, extras: { note: 'from popup' } },
+    },
+  });
+  connect({ name: 'Cart', store: one });
+  const view = session.read();
+  expect(view.sources.map(({ name }) => name)).toEqual(['Cart', 'Object']);
+  expect(row(view, 'note').value).toBe('"from popup"');
+  expect(define).not.toHaveBeenCalled();
+});

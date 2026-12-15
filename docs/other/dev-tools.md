@@ -8,6 +8,38 @@ A standalone devtools panel for inspecting and debugging your `ViewModel` instan
 
 Open the floating **ViewModels** button on this site (or press `Ctrl+F12`) to try a live demo with 13 real ViewModels. Inspect parent/child models, edit the counter and try property-path search.
 
+## Chrome DevTools extension
+
+Use the Chrome side panel to inspect your application while you work. You can also open the **View Models** tab in DevTools. Both use the same inspector and work without the floating popup.
+
+![The Chrome side panel showing the Documentation store, a counter editor and its change history](/devtools-chrome-side-panel.png)
+
+1. From the [repository](https://github.com/js2me/mobx-view-model) root, run `pnpm install` and `pnpm build:extension`.
+2. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**.
+3. Select `packages/chrome-extension/dist`. Pin **MobX View Models** from Chrome's Extensions menu.
+4. Open the application and click the toolbar icon. The side panel follows the active tab. Click the icon again to grant temporary access on a new tab or after changing origins.
+
+Try it on this site. Select **Documentation**, expand **DocsDemoCounterVM** and watch `count`. Call `increment` to see the new value appear in the history. You can also expand **Store data**, edit properties and toggle booleans. Changes affect the running application.
+
+![Chrome DevTools with two stores, a ViewModel tree and a live count editor](/devtools-chrome.png)
+
+The current browser core exposes live stores created before you opened DevTools. The extension also uses the Vite plugin's store list. Older cores with only a creation hook expose the most recently announced store and later creations while the panel is open. For a custom name, extra data or a core without hooks, register each store in development.
+
+```ts
+import { registerDevtoolsSource } from 'mobx-view-model-devtools/inspector';
+
+const disconnect = registerDevtoolsSource({
+  store: viewModelStore,
+  name: 'Checkout',
+  extras: { cart },
+});
+
+// Remove this registration on teardown
+disconnect();
+```
+
+## In-page popup
+
 ### Connected ViewModels
 
 The inspector shows real parent/child ViewModels, observable state, computed values and methods.

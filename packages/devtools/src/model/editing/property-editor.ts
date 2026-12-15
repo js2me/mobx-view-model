@@ -193,8 +193,14 @@ export class PropertyEditor {
         this.host.parentListItem.data !== target.receiver
       )
         throw new Error('Function changed while editing; reopen the editor');
-      // biome-ignore lint/security/noGlobalEval: inspector function call args
-      const args = eval(`[${this.editContent.trim()}]`);
+      const input = `[${this.editContent.trim()}]`;
+      let args: unknown[];
+      try {
+        args = JSON.parse(input);
+      } catch {
+        // biome-ignore lint/security/noGlobalEval: inspector function call args on pages allowing expressions
+        args = eval(input);
+      }
       target.fn.apply(target.receiver, args);
       this.cancelEdit();
     } catch (error) {
@@ -397,16 +403,27 @@ export class PropertyEditor {
     if (host.dataType === 'symbol' && content === this.editableContent)
       return host.data;
 
-    if (
-      host.type === 'object' ||
-      host.type === 'array' ||
-      (host.collectionEntryKind != null &&
-        (host.nestedValueType === 'object' || host.nestedValueType === 'array'))
-    ) {
+    // Normal edits must also work on host pages that disallow unsafe-eval.
+    try {
       return JSON.parse(content);
+    } catch (error) {
+      const type = host.collectionEntryKind ? host.nestedValueType : host.type;
+      if (type === 'object' || type === 'array') throw error;
     }
 
-    // biome-ignore lint/security/noGlobalEval: inspector edit field, same as function call args
+    switch (content) {
+      case 'undefined':
+        return undefined;
+      case 'NaN':
+        return Number.NaN;
+      case 'Infinity':
+        return Number.POSITIVE_INFINITY;
+      case '-Infinity':
+        return Number.NEGATIVE_INFINITY;
+    }
+    if (/^-?(0|[1-9]\d*)n$/.test(content)) return BigInt(content.slice(0, -1));
+
+    // biome-ignore lint/security/noGlobalEval: preserve JavaScript expressions where the host allows them
     return eval(`(${content})`);
   }
 }

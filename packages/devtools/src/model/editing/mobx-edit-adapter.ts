@@ -1,4 +1,14 @@
-import { getAtom, isObservableArray, observable, runInAction } from 'mobx';
+import {
+  $mobx,
+  createAtom,
+  getAtom,
+  type IAtom,
+  type IComputedValueOptions,
+  isObservableArray,
+  Reaction,
+  runInAction,
+  untracked,
+} from 'mobx';
 import { isMobxObservableMap } from '../inspection/collection-like';
 
 // Read-only shape discovery shared with separately bundled MobX instances.
@@ -6,54 +16,45 @@ import { isMobxObservableMap } from '../inspection/collection-like';
 type MobxAtom = {
   reportChanged?: () => void;
   derivation?: unknown;
+  observe_?: (listener: () => void) => () => void;
+  isMobXObservableValue?: boolean;
+  isMobXComputedValue?: boolean;
+  changeListeners_?: Array<() => void>;
 };
 
+type HostAtomConstructor = new (name: string) => OverrideSignal;
+
 type MobxObjectAdministration = {
+  isMobXObservableObjectAdministration: true;
   target_?: object;
   proxy_?: object;
   values_: ReadonlyMap<string, MobxAtom>;
+  keysAtom_?: { isMobXAtom: boolean; constructor: HostAtomConstructor };
+  materializeLazyComputed_?(key: string): MobxAtom | undefined;
+  materializeLazyObservable_?(key: string): MobxAtom | undefined;
   setObservablePropValue_(key: string, value: unknown): boolean | null;
 };
 
 const administrationByObject = new WeakMap<object, MobxObjectAdministration>();
-const hostMobxSymbols = new Set<symbol>();
+const hostMobxSymbols = new Set<symbol>([$mobx]);
 
 function isMobxAdministration(
   value: unknown,
 ): value is MobxObjectAdministration {
+  const adm = value as MobxObjectAdministration;
   return (
     !!value &&
     typeof value === 'object' &&
-    'values_' in value &&
-    (value as MobxObjectAdministration).values_ instanceof Map &&
-    typeof (value as MobxObjectAdministration).setObservablePropValue_ ===
-      'function'
+    adm.isMobXObservableObjectAdministration === true &&
+    adm.values_ instanceof Map &&
+    typeof adm.setObservablePropValue_ === 'function'
   );
 }
 
-function rememberHostMobxSymbol(target: object, adm: MobxObjectAdministration) {
-  for (const symbol of Object.getOwnPropertySymbols(target)) {
-    if (target[symbol as keyof object] === adm) {
-      hostMobxSymbols.add(symbol);
-      return;
-    }
-  }
-}
-
-function registerMobxAdministration(
-  object: object,
-  adm: MobxObjectAdministration,
-) {
-  administrationByObject.set(object, adm);
-
-  if (adm.target_) {
-    administrationByObject.set(adm.target_, adm);
-    rememberHostMobxSymbol(adm.target_, adm);
-  }
-
-  if (adm.proxy_) {
-    administrationByObject.set(adm.proxy_, adm);
-  }
+function getHostAtomConstructor(admin?: MobxObjectAdministration) {
+  const atom = admin?.keysAtom_;
+  if (atom?.isMobXAtom && typeof atom.constructor === 'function')
+    return atom.constructor;
 }
 
 function findMobxAdministration(
@@ -65,25 +66,27 @@ function findMobxAdministration(
     return cached;
   }
 
-  for (const symbol of Object.getOwnPropertySymbols(object)) {
-    const candidate = (object as Record<symbol, unknown>)[symbol];
-
-    if (isMobxAdministration(candidate)) {
-      registerMobxAdministration(object, candidate);
-      return candidate;
-    }
+  function lookup(symbol: symbol) {
+    const adm = Object.getOwnPropertyDescriptor(object, symbol)?.value;
+    if (!isMobxAdministration(adm)) return;
+    administrationByObject.set(object, adm);
+    if (adm.target_) administrationByObject.set(adm.target_, adm);
+    if (adm.proxy_) administrationByObject.set(adm.proxy_, adm);
+    return adm;
   }
 
+  // Reuse known symbols without enumerating a whole observable proxy.
   for (const symbol of hostMobxSymbols) {
-    const candidate = (object as Record<symbol, unknown>)[symbol];
-
-    if (isMobxAdministration(candidate)) {
-      registerMobxAdministration(object, candidate);
-      return candidate;
-    }
+    const adm = lookup(symbol);
+    if (adm) return adm;
   }
-
-  return undefined;
+  for (const symbol of Object.getOwnPropertySymbols(object)) {
+    if (hostMobxSymbols.has(symbol)) continue;
+    const adm = lookup(symbol);
+    if (!adm) continue;
+    hostMobxSymbols.add(symbol);
+    return adm;
+  }
 }
 
 /** Metadata checks must not execute user accessors. The inspector reads a
@@ -99,6 +102,132 @@ export function getMobxPropertyKeys(object: object): string[] {
   return [...(findMobxAdministration(object)?.values_.keys() ?? [])];
 }
 
+const nativeTracking = new WeakMap<HostAtomConstructor, boolean>();
+const foreignSignals = new WeakMap<MobxAtom, IAtom>();
+
+/** Even with shared globals, MobX 6.12 and later builds can disagree on
+ * dependency bookkeeping. Check for an actual subscription once per bundle. */
+function canTrackNatively(HostAtom: HostAtomConstructor) {
+  const cached = nativeTracking.get(HostAtom);
+  if (cached !== undefined) return cached;
+  const probe = new HostAtom('DevTools tracking probe');
+  const reaction = new Reaction('DevTools tracking probe', () => {});
+  try {
+    reaction.track(() => probe.reportObserved());
+    const tracked = probe.observers_.size > 0;
+    nativeTracking.set(HostAtom, tracked);
+    return tracked;
+  } finally {
+    reaction.dispose();
+  }
+}
+
+function observeForeignAtom(atom: MobxAtom, changed: () => void) {
+  if (atom.observe_) return atom.observe_(changed);
+
+  // MobX 7 moved observe() out of the atom. Observable values still publish
+  // to the same list of listeners, independent of the global reaction state.
+  if (atom.isMobXObservableValue) {
+    atom.changeListeners_ ??= [];
+    const listeners = atom.changeListeners_;
+    listeners.push(changed);
+    return () => {
+      const index = listeners.indexOf(changed);
+      if (index >= 0) listeners.splice(index, 1);
+    };
+  }
+  if (!atom.isMobXComputedValue) return;
+
+  // Track in the host runtime so an unobserved computed stays live while its
+  // row is visible. Its setter runs disposal inside a host MobX action.
+  const computed = atom as ComputedAtom;
+  const HostComputed = atom.constructor as new (
+    options: IComputedValueOptions<void>,
+  ) => ComputedAtom & { keepAlive_: boolean; suspend_(): void; set(): void };
+  let recomputed = false;
+  const tracker = new HostComputed({
+    name: 'DevTools property tracker',
+    keepAlive: true,
+    get() {
+      recomputed = true;
+      try {
+        computed.get();
+      } catch {
+        // The row handles the original getter error on read.
+      }
+    },
+    set() {
+      tracker.keepAlive_ = false;
+      tracker.suspend_();
+    },
+  });
+  // Invalidation starts before MobX has finished updating the dependency.
+  tracker.onBecomeStale_ = () =>
+    queueMicrotask(() => {
+      if (!tracker.keepAlive_) return;
+      // MobX skips the tracking getter when the host comparer reports equality.
+      recomputed = false;
+      tracker.get();
+      if (recomputed) changed();
+    });
+  tracker.get();
+  return () => tracker.set();
+}
+
+function getForeignSignal(host: object, key: string) {
+  if (Array.isArray(host) || Object.hasOwn(host, $mobx)) return;
+  const descriptor = Object.getOwnPropertyDescriptor(host, key);
+  if (descriptor && 'value' in descriptor) return;
+  const admin = findMobxAdministration(host);
+  const HostAtom = getHostAtomConstructor(admin);
+  if (!admin || !HostAtom) return;
+
+  // Subscribe before the first read: an unobserved computed can return a
+  // different object on every call. The editor must target its live value.
+  const atom =
+    admin.values_.get(key) ??
+    admin.materializeLazyComputed_?.(key) ??
+    admin.materializeLazyObservable_?.(key);
+  if (!atom?.isMobXComputedValue && !atom?.isMobXObservableValue) return;
+  // MobX suspends computeds with an instanceof check. Let their own runtime
+  // dispose the subscription even when both bundles share global state.
+  if (!atom.isMobXComputedValue && canTrackNatively(HostAtom)) return;
+
+  const cached = foreignSignals.get(atom);
+  if (cached) return cached;
+  let stop: (() => void) | undefined;
+  const signal = createAtom(
+    'foreign MobX property',
+    () => {
+      stop = observeForeignAtom(atom, () => signal.reportChanged());
+    },
+    () => {
+      stop?.();
+      stop = undefined;
+    },
+  );
+  foreignSignals.set(atom, signal);
+  return signal;
+}
+
+export function readPropertyValue(
+  host: object,
+  key: string,
+  observed: boolean,
+) {
+  let signal: IAtom | undefined;
+  if (observed) {
+    try {
+      signal = untracked(() => getForeignSignal(host, key));
+    } catch {
+      // A proxy may allow property reads but restrict metadata access.
+    }
+  }
+  if (!signal) return Reflect.get(host, key);
+  signal.reportObserved();
+  return untracked(() => Reflect.get(host, key));
+}
+
 export function isMobxComputedProperty(object: object, key: string) {
   const atom = getMobxPropertyAtom(object, key);
   return !!atom && typeof atom.derivation === 'function';
@@ -112,15 +241,21 @@ export function hasMobxObject(value: object) {
 // version-sensitive operation here; ordinary writes never use it.
 type ComputedAtom = MobxAtom & {
   derivation: () => unknown;
+  computeValue_: (track: boolean) => unknown;
   dependenciesState_: number;
   onBecomeStale_: () => void;
   get: () => unknown;
   equals_: (left: unknown, right: unknown) => boolean;
 };
 
+type OverrideSignal = {
+  observers_: Set<ComputedAtom>;
+  reportObserved(): boolean;
+  reportChanged(): void;
+};
 const overrides = new WeakMap<
-  object,
-  ReturnType<typeof observable.box<unknown>>
+  ComputedAtom,
+  { signal: OverrideSignal; value: unknown }
 >();
 const STALE = 2; // MobX 6 IDerivationState.STALE
 
@@ -129,10 +264,14 @@ export function overrideComputedValue(
   key: string,
   value: unknown,
 ) {
-  const atom = getMobxPropertyAtom(host, key) as ComputedAtom | undefined;
+  const admin = findMobxAdministration(host);
+  const atom = admin?.values_.get(key) as ComputedAtom | undefined;
+  const HostAtom = getHostAtomConstructor(admin);
   if (
     !atom ||
+    !HostAtom ||
     typeof atom.derivation !== 'function' ||
+    typeof atom.computeValue_ !== 'function' ||
     typeof atom.onBecomeStale_ !== 'function' ||
     typeof atom.dependenciesState_ !== 'number'
   ) {
@@ -142,17 +281,38 @@ export function overrideComputedValue(
   }
 
   runInAction(() => {
-    let box = overrides.get(atom);
-    if (box) {
-      box.set(value);
-      // Isolated host runtimes cannot subscribe to this bundle's box.
-      invalidateComputed(atom);
+    const existing = overrides.get(atom);
+    if (existing) {
+      existing.value = value;
+      existing.signal.reportChanged();
       return;
     }
-    box = observable.box(value, { deep: false });
-    overrides.set(atom, box);
-    atom.derivation = () => box.get();
-    invalidateComputed(atom);
+    // The host must batch invalidation of *all* consumers, even when its
+    // MobX state is isolated from the inspector's runInAction.
+    const signal = new HostAtom('DevTools computed override');
+    const override = { signal, value };
+    const readOverride = () => {
+      signal.reportObserved();
+      return override.value;
+    };
+    // Stage 3 @computed uses the original derivation's identity to distinguish
+    // the decorated getter from super getters. Only substitute the source
+    // while MobX evaluates it, keeping native tracking and equality checks.
+    const compute = atom.computeValue_;
+    atom.computeValue_ = (track) => {
+      const original = atom.derivation;
+      atom.derivation = readOverride;
+      try {
+        return compute.call(atom, track);
+      } finally {
+        atom.derivation = original;
+      }
+    };
+    overrides.set(atom, override);
+    // Bootstrap the first notification on the new signal. Subsequent reads
+    // let MobX maintain this dependency through suspension and re-observation.
+    signal.observers_.add(atom);
+    signal.reportChanged();
   });
 }
 
@@ -189,7 +349,7 @@ function foreignArrayAtom(value: object) {
   // Each MobX bundle owns a different administration symbol. The public
   // isObservableArray/getAtom helpers only recognize their own symbol.
   for (const symbol of Object.getOwnPropertySymbols(value)) {
-    const admin = Reflect.get(value, symbol) as
+    const admin = Object.getOwnPropertyDescriptor(value, symbol)?.value as
       | {
           isMobXObservableArrayAdministration?: boolean;
           atom_?: { reportChanged?: () => void };

@@ -5,8 +5,6 @@ import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
 import type {
   DevtoolsPosition,
   ViewModelDevtoolsConfig,
-  ViewModelDevtoolsPresentationMode,
-  ViewModelDevtoolsSortPropertiesBy,
 } from './devtools-config';
 import {
   type DevtoolsTheme,
@@ -16,6 +14,7 @@ import {
   hasPersistedDevtoolsSetting,
   type ResolvedDevtoolsTheme,
 } from './devtools-settings-storage';
+import { InspectorPreferences } from './inspector-preferences';
 import type { InspectorSearch } from './search/search-model';
 
 const annotations: ObservableAnnotationsArray<DevtoolsSettings> = [
@@ -45,19 +44,17 @@ const annotations: ObservableAnnotationsArray<DevtoolsSettings> = [
   ],
 ];
 
-export class DevtoolsSettings {
+export class DevtoolsSettings extends InspectorPreferences {
   private readonly lifetime = new AbortController();
   private readonly storage = new Storage({
     namespace: 'mobx-view-model-devtools',
     type: 'local',
     abortSignal: this.lifetime.signal,
   });
-  presentationMode: ViewModelDevtoolsPresentationMode;
-  sortPropertiesBy: ViewModelDevtoolsSortPropertiesBy;
   position: DevtoolsPosition;
-  groupViewModelBaseMembers: boolean;
 
   constructor(config: ViewModelDevtoolsConfig) {
+    super();
     this.presentationMode =
       this.storage.get({ key: 'presentationMode' }) ??
       config.display?.presentationMode ??
@@ -105,24 +102,20 @@ export class DevtoolsSettings {
   get hideViewModelBaseMembers() {
     return devtoolsHideViewModelBaseKey.value;
   }
-  shouldHideBaseProperties(isSearching: boolean) {
-    return this.groupViewModelBaseMembers
-      ? isSearching
-      : this.hideViewModelBaseMembers;
-  }
   get highlightUpdates() {
     return devtoolsHighlightUpdatesKey.value;
   }
   get savedSearchText(): string {
     return this.storage.get({ key: 'searchText' }) ?? '';
   }
+  createSessionStorage(abortSignal: AbortSignal) {
+    return new Storage({
+      namespace: 'mobx-view-model-devtools',
+      type: 'session',
+      abortSignal,
+    });
+  }
 
-  setPresentationMode(mode: string) {
-    this.presentationMode = mode === 'list' ? 'list' : 'tree';
-  }
-  setSortPropertiesBy(sort: string) {
-    this.sortPropertiesBy = sort === 'asc' || sort === 'desc' ? sort : 'none';
-  }
   setPosition(position: DevtoolsPosition) {
     this.position = position;
   }
@@ -132,9 +125,6 @@ export class DevtoolsSettings {
   }
   setShowInternals(show: boolean) {
     devtoolsHideViewModelBaseKey.value = !show;
-  }
-  setGroupViewModelBaseMembers(group: boolean) {
-    this.groupViewModelBaseMembers = group;
   }
   setHighlightUpdates(highlight: boolean) {
     devtoolsHighlightUpdatesKey.value = highlight;

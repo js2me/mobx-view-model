@@ -301,7 +301,9 @@ describe('editing edge cases through devtools rows', () => {
     { initial: undefined, input: 'null', expected: null },
     { initial: 1, input: 'NaN', expected: Number.NaN },
     { initial: 1, input: 'Infinity', expected: Number.POSITIVE_INFINITY },
+    { initial: 1, input: '-Infinity', expected: Number.NEGATIVE_INFINITY },
     { initial: 1n, input: '42n', expected: 42n },
+    { initial: 1, input: '6 * 7', expected: 42 },
   ])('edits primitive $input', async ({ initial, input, expected }) => {
     const model = observable({ value: initial });
     const ui = inspect(model, ['value'], () => String(model.value));

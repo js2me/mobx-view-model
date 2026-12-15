@@ -80,6 +80,9 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Chrome DevTools extension
+        run: pnpm --filter ./packages/chrome-extension test:e2e
+
       - name: DevTools browser regressions
         run: |
           pnpm --filter mobx-view-model-devtools exec playwright test --workers=2
@@ -109,6 +112,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: devtools-browser-diagnostics
-          path: packages/devtools/test-results/
+          path: |
+            packages/devtools/test-results/
+            packages/chrome-extension/test-results/
           if-no-files-found: ignore
           retention-days: 7

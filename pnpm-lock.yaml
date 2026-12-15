@@ -273,6 +273,42 @@ importers:
         specifier: ^4.2.2
         version: 4.3.5
 
+  packages/chrome-extension:
+    devDependencies:
+      '@gravity-ui/icons':
+        specifier: ^2.18.0
+        version: 2.23.1(react@18.3.1)
+      '@playwright/test':
+        specifier: 1.63.0
+        version: 1.63.0
+      '@types/chrome':
+        specifier: ^0.3.10
+        version: 0.3.10
+      '@types/react':
+        specifier: 19.2.14
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: 19.2.3
+        version: 19.2.3(@types/react@19.2.14)
+      mobx:
+        specifier: ^6.15.0 || ^7.0.0
+        version: 6.16.1
+      mobx-v7:
+        specifier: npm:mobx@7.0.0
+        version: mobx@7.0.0
+      mobx-view-model:
+        specifier: workspace:*
+        version: link:../core/dist
+      mobx-view-model-devtools:
+        specifier: workspace:*
+        version: link:../devtools/dist
+      react:
+        specifier: ^18.3.1
+        version: 18.3.1
+      react-dom:
+        specifier: ^18.3.1
+        version: 18.3.1(react@18.3.1)
+
   packages/core:
     dependencies:
       yummies:
@@ -362,6 +398,12 @@ importers:
       mobx-solid:
         specifier: ^0.4.0
         version: 0.4.0(mobx@6.16.1)(solid-js@1.9.19)
+      mobx-v6-12:
+        specifier: npm:mobx@6.12.4
+        version: mobx@6.12.4
+      mobx-v7:
+        specifier: npm:mobx@7.0.0
+        version: mobx@7.0.0
       mobx-view-model-solid:
         specifier: workspace:*
         version: link:../solid/dist
@@ -3003,6 +3045,9 @@ packages:
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
 
+  '@types/chrome@0.3.10':
+    resolution: {integrity: sha512-hDbSZEGS5M89m2NiUliZNYjaLE9f2cKuJnjlk3gVMwtvTNvPA3xm3K8t0Pa6V5X9xsrvqJz3A5lGqUdaccoslw==}
+
   '@types/connect@3.4.38':
     resolution: {integrity: sha512-K6uROf1LD88uDQqJCktA4yzL1YYAK6NgfsI0v/mTgyPKWsX1CnJ0XPSDhViejru1GcRkLWb8RlzFYJRqGUbaug==}
 
@@ -3023,6 +3068,9 @@ packages:
 
   '@types/express@4.17.25':
     resolution: {integrity: sha512-dVd04UKsfpINUnK0yBoYHDF3xu7xVH4BuDotC/xGuycx4CgbP48X/KF/586bcObxT0HENHXEU8Nqtu6NR+eKhw==}
+
+  '@types/har-format@1.2.16':
+    resolution: {integrity: sha512-fluxdy7ryD3MV6h8pTfTYpy/xQzCFC7m89nOH9y94cNqJ1mDIDPut7MnRHI3F6qRmh/cT2fUjG1MLdCNb4hE9A==}
 
   '@types/hast@3.0.5':
     resolution: {integrity: sha512-rp/ezSWaD1m44dPKICGhiskI13nVr7qTloFwDa/IYkhhf5nzwP+zIQcIJh3WIFSBOy/H1PzB40jPjMDksN4F+g==}
@@ -5227,8 +5275,14 @@ packages:
     peerDependencies:
       mobx: ^6.13.6 || ^7.0.0
 
+  mobx@6.12.4:
+    resolution: {integrity: sha512-uIymg89x+HmItX1p3MG+d09irn2k63J6biftZ5Ok+UpNojS1I3NJPLfcmJT9ANnUltNlHi+HQqrVyxiAN8ISYg==}
+
   mobx@6.16.1:
     resolution: {integrity: sha512-syNcDdX3KT+Jq3je6eGjBhuc24Z68td2VG0zNFqRswaE433D9SNH5VRy/xrGbJsUixfppLLccXhAW9JSf6n+SQ==}
+
+  mobx@7.0.0:
+    resolution: {integrity: sha512-J+hR/wq6RdBnB4QXQRqGrWL9vOOLKaYhXh0ooxLAW4AE72av10Y5+xiaxohUYmPZiUswfpxMjQooYqpWkv+Fxg==}
 
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
@@ -8725,6 +8779,10 @@ snapshots:
       '@types/deep-eql': 4.0.2
       assertion-error: 2.0.1
 
+  '@types/chrome@0.3.10':
+    dependencies:
+      '@types/har-format': 1.2.16
+
   '@types/connect@3.4.38':
     dependencies:
       '@types/node': 25.9.9
@@ -8752,6 +8810,8 @@ snapshots:
       '@types/express-serve-static-core': 4.19.9
       '@types/qs': 6.15.1
       '@types/serve-static': 1.15.10
+
+  '@types/har-format@1.2.16': {}
 
   '@types/hast@3.0.5':
     dependencies:
@@ -11370,7 +11430,11 @@ snapshots:
     transitivePeerDependencies:
       - react
 
+  mobx@6.12.4: {}
+
   mobx@6.16.1: {}
+
+  mobx@7.0.0: {}
 
   mri@1.2.0: {}
 

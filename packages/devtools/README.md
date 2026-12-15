@@ -23,6 +23,39 @@ A standalone devtools panel for inspecting and debugging your `ViewModel` instan
 
 ## [Read the docs →](https://js2me.github.io/mobx-view-model/other/dev-tools)
 
+## Chrome extension
+
+The [Chrome extension](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension) provides a side panel and a **View Models** tab in DevTools. Run `pnpm build:extension` from the repository root and load `packages/chrome-extension/dist` as an unpacked extension in `chrome://extensions` with Developer mode enabled. Click the **MobX View Models** toolbar icon on your application to open the side panel and grant temporary access to that tab.
+
+### Inspector API
+
+Use the `mobx-view-model-devtools/inspector` entry point for a custom UI. It exports the same tree, search, editing, history and update logic used by the popup, without mounting a renderer. The session runs in the application context. Its snapshots and commands are JSON-compatible.
+
+```ts
+import { DevtoolsSession, registerDevtoolsSource } from 'mobx-view-model-devtools/inspector';
+
+const disconnect = registerDevtoolsSource({ name: 'Cart', store: viewModelStore });
+const session = new DevtoolsSession();
+const { sources } = session.read();
+const sourceId = sources.find(source => source.name === 'Cart')?.id;
+const view = session.read({ sourceId, start: 0, count: 40 });
+const row = view.rows.find(row => row.label === 'enabled');
+if (row?.operations.some(operation => operation.id === 'toggle')) {
+  const updated = session.read({
+    sourceId,
+    command: { type: 'row', index: row.index, id: row.id, action: 'toggle' },
+  });
+  console.log(updated.rows);
+}
+
+session.destroy();
+disconnect();
+```
+
+Read again when the viewport or application changes. Use the returned source ID and row identity for each action. `edit` followed by `apply` and `call` followed by `submitCall` accept a draft in `command.content`. A failed edit keeps the editor open and returns a notification. `copy` returns `copyText` for the UI to put on the clipboard. A session owns subscriptions and timers until `destroy()`.
+
+## In-page popup
+
 
 _Script tag (no npm install)_  
 ```html
@@ -155,8 +188,16 @@ checks. Nested plain snapshot edits pin the nearest computed owner. Observable
 outputs are edited in place, and the parent getter can still replace them when
 its dependencies change. Class instances returned by computeds are also edited
 in place, preserving their prototype, private state and shared identity.
-MobX-specific override internals are isolated in one
-adapter; the shared-runtime behavior is tested with MobX 6.15.
+The standalone script also supports Stage 3 `@computed` getters and
+`@observable accessor` fields. If the application bundles its own MobX,
+the panel tracks computed values through that instance and releases the
+subscriptions when the rows are no longer observed. The tests cover isolated
+MobX 6 and 7 runtimes and the older dependency format used by MobX 6.12.
+
+Pages that block `unsafe-eval` can still edit JSON values (including
+double-quoted strings), `undefined`, `NaN`, `Infinity`, `-Infinity` and decimal
+BigInt literals. Other JavaScript expressions require permission to evaluate
+code on the host page.
 
 Set rows use value identity rather than insertion index. Direct replacement
 adds the replacement and removes the old member; other members are untouched.

@@ -1,5 +1,4 @@
-import { ArrowsRotateRight, FileArrowRightOut } from '@gravity-ui/icons';
-import { action, createAtom } from 'mobx';
+import { action, computed, createAtom } from 'mobx';
 import type { ComponentType } from 'react';
 import * as annotation from 'yummies/mobx';
 import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
@@ -9,10 +8,23 @@ import { isInaccessible } from '../inspection/safe-access';
 
 export type ListItemViewProps<T extends ListItem<any>> = { item: T };
 
+export type InspectorOperationId =
+  | 'save'
+  | 'refresh'
+  | 'forceUpdate'
+  | 'edit'
+  | 'toggle'
+  | 'call'
+  | 'apply'
+  | 'submitCall'
+  | 'cancel'
+  | 'watch'
+  | 'copy';
+
 export type ListItemOperation<T> =
   | {
       title: string;
-      icon: ComponentType;
+      id: InspectorOperationId;
       action: VoidFunction;
       active?: boolean;
       persistent?: boolean;
@@ -27,8 +39,16 @@ const annotations: ObservableAnnotationsArray<ListItem<any>> = [
     'depth',
     'isInaccessible',
     'stringifiedData',
-    'data',
     'isExpandable',
+  ],
+  // A manual refresh can invalidate a mutable object without replacing it.
+  // Propagate that signal to cached children and collection indexes.
+  [
+    computed({
+      equals: (a, b) =>
+        Object.is(a, b) && (a === null || typeof a !== 'object'),
+    }),
+    'data',
   ],
   [
     annotation.computedStruct,
@@ -130,7 +150,7 @@ export abstract class ListItem<T> {
     return [
       {
         title: 'Save into $temp(N) global variable. $temp1, $temp2, $temp3',
-        icon: FileArrowRightOut,
+        id: 'save',
         action: () => {
           if (!this.tempVarName) {
             let counter = 1;
@@ -153,7 +173,7 @@ export abstract class ListItem<T> {
       },
       {
         title: 'Refresh value',
-        icon: ArrowsRotateRight,
+        id: 'refresh',
         action: () => this.dataWatchAtom.reportChanged(),
       },
     ];

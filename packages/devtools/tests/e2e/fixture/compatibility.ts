@@ -1,10 +1,13 @@
-import { configure } from 'mobx';
+import { autorun, computed, configure, observable } from 'mobx';
+
+const params = new URLSearchParams(location.search);
 
 // Exercise the bridge even when the host and the standalone bundle cannot
 // share MobX reactions (e.g. different MobX versions or isolated runtimes).
-configure({ enforceActions: 'never', isolateGlobalState: true });
-
-const params = new URLSearchParams(location.search);
+configure({
+  enforceActions: 'never',
+  isolateGlobalState: params.get('runtime') !== 'shared',
+});
 
 async function loadDevtools() {
   if (params.get('popup') === 'persisted-open') {
@@ -48,6 +51,15 @@ let store = new core.ViewModelStoreBase();
 const manual = params.get('core') === '8.0' || params.get('entry') === 'module';
 class CompatibilityVM extends core.ViewModelBase {
   legacyLabel = 'ready';
+  @observable accessor count = 2;
+
+  @computed get enabled() {
+    return this.count > 0;
+  }
+
+  @computed get summary() {
+    return `${this.count}/${this.enabled}`;
+  }
 }
 async function register(VM: any, id: string) {
   const config = { VM, id, payload: {}, viewModels: store };
@@ -56,7 +68,14 @@ async function register(VM: any, id: string) {
   await (store as any).attach(vm);
   return vm;
 }
-await register(CompatibilityVM, 'compatibility');
+const model = await register(CompatibilityVM, 'compatibility');
+if (params.has('runtime')) {
+  const output = document.createElement('output');
+  document.body.appendChild(output);
+  autorun(() => {
+    output.textContent = model.summary;
+  });
+}
 
 if (params.get('order') !== 'devtools-first') await loadDevtools();
 if (manual) (globalThis as any).ViewModelDevtools.connect(store);

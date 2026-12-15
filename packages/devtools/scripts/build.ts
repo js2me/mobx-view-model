@@ -42,11 +42,11 @@ const createBundle = async ({
   let emptyOutDir: boolean;
   let sourceEntryFilePath: string;
 
-  if (buildEnvs.version === 'default') {
-    fileName = 'index';
-    emptyOutDir = true;
+  if (buildEnvs.version !== 'global') {
+    fileName = buildEnvs.version === 'inspector' ? 'inspector' : 'index';
+    emptyOutDir = buildEnvs.version === 'default';
     libraryFormats = ['cjs', 'es'];
-    sourceEntryFilePath = resolve(configs.rootPath, 'src/index.ts');
+    sourceEntryFilePath = resolve(configs.rootPath, `src/${fileName}.ts`);
   } else {
     fileName = 'auto.global';
     emptyOutDir = false;
@@ -113,7 +113,7 @@ const createBundle = async ({
       ],
     },
     plugins: [
-      cssInjectedByJsPlugin(),
+      buildEnvs.version !== 'inspector' && cssInjectedByJsPlugin(),
       {
         name: 'dts-bundle',
         apply: 'build',
@@ -127,7 +127,7 @@ const createBundle = async ({
 
           try {
             const bundle = await rollup({
-              input: resolve(configs.rootPath, './src/index.ts'),
+              input: sourceEntryFilePath,
               external: (id) => {
                 return id.includes('node_modules');
               },
@@ -193,6 +193,13 @@ const main = async () => {
       configs,
       buildEnvs: {
         version: 'default',
+        isDev: process.env.NODE_ENV === 'development',
+      },
+    });
+    await createBundle({
+      configs,
+      buildEnvs: {
+        version: 'inspector',
         isDev: process.env.NODE_ENV === 'development',
       },
     });

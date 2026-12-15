@@ -4,7 +4,6 @@ import { getViewModelBaseKeys } from './inspection/get-view-model-base-keys';
 import { sortPropertyKeys } from './inspection/sort-property-keys';
 import { InspectorRows } from './inspector-rows';
 import { isStickyTreeItem } from './inspector-scroll';
-import { ExtraListItem } from './list-item/extra-list-item';
 import { PropertyListItem } from './list-item/property-list-item';
 import { getViewModelItemKey } from './list-item/vm-list-item';
 import { VMPropertiesListItem } from './list-item/vm-properties-list-item';
@@ -25,6 +24,9 @@ export function createInspectorRows(
 
   const expansion = new Map(inspector.expansion);
   const { tree, settings } = inspector;
+  if (inspector.storeItem)
+    for (const item of inspector.storeItem.expandedChildrenWithSelf)
+      appendItem(item);
   const visited = new Set<AnyVM>();
   const stack = [...tree.roots].reverse();
   while (stack.length) {
@@ -41,10 +43,9 @@ export function createInspectorRows(
         stack.push(children[index]);
     }
   }
-  if (inspector.extras) {
-    const extras = new ExtraListItem(inspector, inspector.extras);
-    for (const item of extras.expandedChildrenWithSelf) appendItem(item);
-  }
+  if (inspector.extrasItem)
+    for (const item of inspector.extrasItem.expandedChildrenWithSelf)
+      appendItem(item);
   return rows;
 }
 
@@ -151,8 +152,8 @@ function appendSearchRows(inspector: DevtoolsInspector, rows: InspectorRows) {
     for (let index = children.length - 1; index >= 0; index--)
       stack.push(children[index]);
   }
-  if (inspector.extras) {
-    const extras = new ExtraListItem(inspector, inspector.extras);
+  for (const extras of [inspector.extrasItem, inspector.storeItem]) {
+    if (!extras) continue;
     for (const item of inspector.search.getListItems([extras]))
       rows.append(() => item, isStickyTreeItem(item));
   }

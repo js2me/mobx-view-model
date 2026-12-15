@@ -8,6 +8,7 @@ import {
   isMobxComputedProperty,
   notifyPropertyOwner,
   propertyWriteNotifies,
+  readPropertyValue,
 } from '../../src/model/editing/mobx-edit-adapter';
 import { getSetEntryIdentities } from '../../src/model/editing/set-entry-identity';
 import { ListItemOperations } from '../../src/ui/devtools-content/list-item-operations';
@@ -39,6 +40,42 @@ describe('reviewed edit regressions', () => {
     expect(isMobxComputedProperty(model, 'expensive')).toBe(false);
     expect(propertyWriteNotifies(model, 'expensive')).toBe(false);
     expect(getter).not.toHaveBeenCalled();
+  });
+
+  it('reads properties without invoking unrelated symbol getters', () => {
+    const getter = vi.fn(() => {
+      throw new Error('unexpected access');
+    });
+    const model = Object.defineProperty(
+      {
+        get value() {
+          return 42;
+        },
+      },
+      Symbol(),
+      { get: getter },
+    );
+    expect(readPropertyValue(model, 'value', true)).toBe(42);
+    expect(hasMobxObject(model)).toBe(false);
+    expect(getter).not.toHaveBeenCalled();
+  });
+
+  it('reads a value once when a proxy blocks metadata inspection', () => {
+    const read = vi.fn(() => 42);
+    const model = new Proxy(
+      {
+        get value() {
+          return read();
+        },
+      },
+      {
+        getOwnPropertyDescriptor() {
+          throw new Error('metadata blocked');
+        },
+      },
+    );
+    expect(readPropertyValue(model, 'value', true)).toBe(42);
+    expect(read).toHaveBeenCalledOnce();
   });
 
   it('Force update bound view refreshes observers reading plain data in observable.ref', async () => {
