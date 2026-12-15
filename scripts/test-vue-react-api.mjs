@@ -7,12 +7,37 @@ const require = createRequire(import.meta.url);
 const dist = (pkg, ext) =>
   new URL(`../packages/${pkg}/dist/index.${ext}`, import.meta.url);
 const declarations = (pkg) => fileURLToPath(dist(pkg, 'd.ts'));
-const program = ts.createProgram(['react', 'vue'].map(declarations), {
+const fixture = fileURLToPath(
+  new URL('../tests/vue-react-api.ts', import.meta.url),
+);
+const options = {
   module: ts.ModuleKind.NodeNext,
+  target: ts.ScriptTarget.ESNext,
+  paths: { 'mobx-view-model': [declarations('core')] },
+  noEmit: true,
   strict: true,
   types: [],
-});
+};
+const host = ts.createCompilerHost(options);
+const program = ts.createProgram(
+  [fixture, declarations('react'), declarations('vue')],
+  options,
+  host,
+);
+const diagnostics = ts.getPreEmitDiagnostics(program);
+if (diagnostics.length) {
+  throw new Error(ts.formatDiagnosticsWithColorAndContext(diagnostics, host));
+}
 const checker = program.getTypeChecker();
+
+const printer = ts.createPrinter({ removeComments: true });
+const print = (node) => node &&
+  printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile());
+const generics = (declaration) =>
+  (declaration.typeParameters ?? []).map((param) => ({
+    constraint: print(param.constraint),
+    default: print(param.default),
+  }));
 
 // Compare public declarations, leaving each renderer its own node and ref types.
 function contract(pkg) {
@@ -32,18 +57,20 @@ function contract(pkg) {
       if (name.startsWith('use') || name.startsWith('with')) {
         const type = checker.getTypeOfSymbolAtLocation(target, entry);
         calls[name] = type.getCallSignatures().map((signature) => ({
-          generics: signature.typeParameters?.map((p) => !!p.getDefault()),
+          generics: generics(signature.getDeclaration()),
+          result: print(signature.getDeclaration().type),
           parameters: signature.getParameters().map((p) => ({
             name: p.name,
             optional: !!p.valueDeclaration?.questionToken,
             rest: !!p.valueDeclaration?.dotDotDotToken,
+            // useCreateViewModel describes the payload and config in a rest tuple.
+            tuple: p.valueDeclaration?.dotDotDotToken && print(p.valueDeclaration.type),
           })),
         }));
       }
     }
     if (target.flags & ts.SymbolFlags.Type) {
-      const params = target.declarations[0].typeParameters ?? [];
-      types[name] = params.map((param) => !!param.default);
+      types[name] = generics(target.declarations[0]);
       if (name.endsWith('Config')) {
         const type = checker.getDeclaredTypeOfSymbol(target);
         options[name] = type.getProperties()
@@ -63,4 +90,4 @@ for (const pkg of ['react', 'vue']) {
   assert.deepEqual(Object.keys(esm).sort(), react.values, `${pkg} ESM exports`);
   assert.deepEqual(Object.keys(cjs).sort(), react.values, `${pkg} CommonJS exports`);
 }
-console.log(`React and Vue match: ${react.values.length} exports, ${Object.keys(react.types).length} types, hook and HOC signatures, and configuration keys.`);
+console.log(`React and Vue match: ${react.values.length} exports, ${Object.keys(react.types).length} types, hook and HOC contracts, and shared model types.`);

@@ -9,9 +9,12 @@ import type {
   VNodeRef,
 } from 'vue';
 import {
+  callWithErrorHandling,
   cloneVNode,
+  ErrorCodes,
   getCurrentInstance,
   h,
+  isRef,
   isVNode,
   shallowReactive,
   shallowReadonly,
@@ -57,11 +60,15 @@ function transfer(binding: Binding) {
 function transferRef(binding: VNode['ref']) {
   if (!binding) return;
   if (Array.isArray(binding)) return binding.map(transfer);
-  const target = transfer(binding);
-  // Named, keyed and v-for refs need Vue's original owner and list metadata.
-  return typeof target.r === 'string' || target.k || target.f
-    ? target
-    : target.r;
+  // Keep the original owner for callback refs as well as named and list refs.
+  return transfer(binding);
+}
+
+export type ForwardedRef = ReturnType<typeof transferRef> | VNodeRef;
+
+/** Setup hooks receive the caller's ref, not Vue's internal vnode binding. */
+export function originalRef(ref: ForwardedRef) {
+  return ref && typeof ref === 'object' && 'r' in ref ? ref.r : ref;
 }
 
 const forwarded = new WeakMap<
@@ -93,6 +100,25 @@ export function takeForwardedRef() {
   return state.target;
 }
 
+function renderRef() {
+  const binding = takeForwardedRef();
+  if (!binding || Array.isArray(binding)) return binding;
+  const { i: owner, r: ref } = binding;
+  // A callback must stay callable for renderers that compose it with a local
+  // ref. Route both the refs argument and Vue's error handling to its owner.
+  if (typeof ref === 'function' && owner) {
+    // Vue initially shares an empty refs object. The child ref can fire
+    // before Vue initializes the parent's own refs for its first vnode.
+    if (owner.refs === getCurrentInstance()?.refs) owner.refs = {};
+    return (value: Parameters<typeof ref>[0]) =>
+      callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [
+        value,
+        owner.refs,
+      ]);
+  }
+  return isRef(ref) && !binding.k && !binding.f ? ref : binding;
+}
+
 export const toStatefulComponent = (
   component: FunctionalComponent<any, any>,
   forwardRef = false,
@@ -104,7 +130,7 @@ export const toStatefulComponent = (
   setup: (props, ctx) => () => {
     const inputs = component.props ? props : ctx.attrs;
     const result = component(
-      forwardRef ? { ...inputs, ref: takeForwardedRef() } : inputs,
+      forwardRef ? { ...inputs, ref: renderRef() } : inputs,
       ctx,
     );
     if (

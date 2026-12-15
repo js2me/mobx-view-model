@@ -2,7 +2,7 @@
 
 `useCreateViewModel(VM, payload?, config?, props?)` creates or reuses a model inside Vue setup. It follows the argument order of `mobx-view-model-react`.
 
-Pass the payload object directly. Models with required payload fields need a payload. Vue setup runs once, so use a reactive object to track changes to its top-level fields.
+Pass the payload object directly. Models with required payload fields need a payload. To call `setPayload` when top-level fields change, wrap a plain object in `reactive()`. The hook passes class instances through unchanged to preserve their identity and methods. Mutating their fields does not trigger `setPayload`, even for a reactive class instance.
 
 ```ts
 import { reactive } from 'vue';

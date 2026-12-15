@@ -7,7 +7,7 @@ import type {
   ViewModelStore,
 } from 'mobx-view-model';
 import { isViewModelSimple, viewModelsConfig } from 'mobx-view-model';
-import type { Component, PropType, VNode, VNodeRef } from 'vue';
+import type { Component, PropType, VNode } from 'vue';
 import { defineComponent, getCurrentInstance, h, inject, provide } from 'vue';
 import type {
   AnyObject,
@@ -22,6 +22,8 @@ import type {
 } from 'yummies/types';
 import {
   asCallableComponent,
+  type ForwardedRef,
+  originalRef,
   takeForwardedRef,
   useComponentProps,
 } from './component-adapter.js';
@@ -229,7 +231,7 @@ export function withViewModel(
     name: `ConnectedViewModel(${VM.name})`,
     inheritAttrs: false,
     props: {
-      forwardedRef: { type: null as unknown as PropType<VNodeRef> },
+      forwardedRef: { type: null as unknown as PropType<ForwardedRef> },
       inputs: { type: Object as PropType<AnyObject>, required: true },
     },
     setup(props, ctx) {
@@ -249,7 +251,7 @@ export function withViewModel(
         allProps,
         config.ctx ?? {},
         store,
-        props.forwardedRef,
+        originalRef(props.forwardedRef),
       );
       const isRenderAllowed = useRenderAllowed(model);
       return () => {

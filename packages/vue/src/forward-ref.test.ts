@@ -1,6 +1,13 @@
 import { ViewModelBase, ViewModelStoreBase } from 'mobx-view-model';
 import { expect, it, vi } from 'vitest';
-import { defineComponent, h, nextTick, ref, useTemplateRef } from 'vue';
+import {
+  defineComponent,
+  h,
+  nextTick,
+  onErrorCaptured,
+  ref,
+  useTemplateRef,
+} from 'vue';
 import {
   type ViewModelProps,
   ViewModelsProvider,
@@ -100,6 +107,96 @@ it('forwards a named template ref to the declaring component', () => {
     result.unmount();
   }
   expect(input.value).toBeNull();
+});
+
+it('preserves the refs of the declaring component for a forwarded callback', () => {
+  const callback = vi.fn();
+  const hook = vi.fn();
+  const Field = withViewModel(
+    InputVM,
+    ({ ref }) => h('label', [h('input', { ref })]),
+    { forwardRef: true, reactHook: hook },
+  );
+  const result = mount(
+    defineComponent({
+      setup: () => () =>
+        h('section', [
+          h(Field, { payload: { label: 'name' }, ref: callback }),
+          h('span', { ref: 'sibling' }),
+        ]),
+    }),
+  );
+  try {
+    expect(hook.mock.calls[0][3]).toBe(callback);
+    expect(callback.mock.calls[0][0]).toBe(result.el.querySelector('input'));
+    expect(callback.mock.calls[0][1].sibling).toBe(
+      result.el.querySelector('span'),
+    );
+  } finally {
+    result.unmount();
+  }
+  expect(callback.mock.calls.at(-1)?.[0]).toBeNull();
+  expect(callback.mock.calls.at(-1)?.[1]).toBe(callback.mock.calls[0][1]);
+});
+
+it('lets a render function compose a callback ref with a local ref', () => {
+  const callback = vi.fn();
+  const local = ref<Element | null>(null);
+  const Field = withPropsViewModel(
+    InputVM,
+    ({ ref }: ViewModelProps<InputVM, HTMLInputElement>) =>
+      h('input', {
+        ref: (el) => {
+          local.value = el as HTMLInputElement | null;
+          if (typeof ref === 'function') ref(el);
+        },
+      }),
+    { forwardRef: true },
+  );
+  const result = mount(() => h(Field, { label: 'name', ref: callback }));
+  try {
+    expect(local.value).toBe(result.el.querySelector('input'));
+    expect(callback.mock.calls[0][0]).toBe(local.value);
+  } finally {
+    result.unmount();
+  }
+  expect(local.value).toBeNull();
+  expect(callback.mock.calls.at(-1)?.[0]).toBeNull();
+});
+
+it('reports a callback ref error on the component that declared it', () => {
+  const failure = new Error('callback failed');
+  const capture = vi.fn(() => false as const);
+  const Field = withViewModel(InputVM, ({ ref }) => h('input', { ref }), {
+    forwardRef: true,
+  });
+  const Owner = defineComponent({
+    setup: () => () =>
+      h(Field, {
+        payload: { label: 'name' },
+        ref: (el) => {
+          if (el) throw failure;
+        },
+      }),
+  });
+  const result = mount(
+    defineComponent({
+      setup() {
+        onErrorCaptured(capture);
+        return () => h(Owner);
+      },
+    }),
+  );
+  try {
+    expect(capture).toHaveBeenCalledOnce();
+    expect(capture).toHaveBeenCalledWith(
+      failure,
+      expect.objectContaining({ $options: Owner }),
+      expect.any(String),
+    );
+  } finally {
+    result.unmount();
+  }
 });
 
 it('forwards the exposed instance of a native component', () => {
