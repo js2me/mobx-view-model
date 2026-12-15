@@ -14,10 +14,12 @@ Use the Chrome side panel to inspect your application while you work. You can al
 
 ![The Chrome side panel showing the Documentation store, a counter editor and its change history](/devtools-chrome-side-panel.png)
 
-1. From the [repository](https://github.com/js2me/mobx-view-model) root, run `pnpm install` and `pnpm build:extension`.
+1. Download `mobx-view-model-chrome-extension-<version>.zip` from **Assets** in a [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) (0.6.0 or later) and extract it.
 2. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**.
-3. Select `packages/chrome-extension/dist`. Pin **MobX View Models** from Chrome's Extensions menu.
+3. Select the extracted folder containing `manifest.json`. Pin **MobX View Models** from Chrome's Extensions menu.
 4. Open the application and click the toolbar icon. The side panel follows the active tab. Click the icon again to grant temporary access on a new tab or after changing origins.
+
+To [build from source](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension), run `pnpm install` and `pnpm build:extension` from the repository root and load `packages/chrome-extension/dist`.
 
 Try it on this site. Select **Documentation**, expand **DocsDemoCounterVM** and watch `count`. Call `increment` to see the new value appear in the history. You can also expand **Store data**, edit properties and toggle booleans. Changes affect the running application.
 
