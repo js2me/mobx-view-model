@@ -205,7 +205,7 @@ test('standalone edits a fresh getter snapshot on core 9 (isolated)', async ({
     ['quantity', 7, 'Apply'],
     ['title', 'Second', 'Enter'],
   ] as const) {
-    const row = page.locator('[data-depth]').filter({
+    const row = page.locator('[data-depth="--"]').filter({
       has: page.getByText(key, { exact: true }),
     });
     const content = JSON.stringify(value);
