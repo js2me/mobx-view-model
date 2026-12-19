@@ -67,7 +67,7 @@ export const CounterBody = observer(() => <div>{model.clicks}</div>);
 
 ### Auto-connect devtools
 
-The plugin hooks up [mobx-view-model-devtools](https://github.com/js2me/mobx-view-model-devtools) for you — no manual setup. It subscribes to `viewModelsConfig.hooks.storeCreate` and connects the devtools panel whenever a `ViewModelStore` is created.
+Set `devtools: true` to open the [in-page inspector](/other/dev-tools#in-page-popup) from the floating **ViewModels** button. The plugin connects the latest store through `viewModelsConfig.hooks.storeCreate`. You can also use the [Chrome extension](/other/dev-tools#chrome-devtools-extension) with the popup disabled.
 
 ## Options
 

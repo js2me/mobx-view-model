@@ -1,33 +1,84 @@
 # DevTools
 
-::: warning Work in Progress
-`mobx-view-model-devtools` is currently a **WIP** project. The API and features may change at any time.
-:::
+Use DevTools to find a ViewModel, see what changed and try a fix while the app is running. Start with the popup on this page. For your own app, choose the [Chrome extension](#chrome-devtools-extension) if you want to keep the inspector beside the page, or [add the popup](#in-page-popup) to a development build.
 
-A standalone devtools panel for inspecting and debugging your `ViewModel` instances in real time.
+<div id="search-and-change-history"></div>
 
-Open the floating **ViewModels** button on this site (or press `Ctrl+F12`) to try a live demo with 13 real ViewModels. Inspect parent/child models, edit the counter and try property-path search.
+## Try the counter on this page
+
+1. Click the floating **ViewModels** button or press **Ctrl+F12** (**Cmd+F12** on Mac). You'll see 13 live ViewModels. If you're using the Chrome extension, select **Documentation**.
+2. Search for `docs-demo-counter`. Expand **DocsDemoCounterVM** if needed. Hover over `count` and click **Watch property changes**. The first entry is the current value, `42` on a fresh page.
+3. On `increment`, click **Call**. Leave the arguments empty and click **Call function**. Check that `count` is now `43`.
+4. Click **Edit** on `count`, type `44` and press **Enter**. The watch history should now show three values. Press **Escape** to cancel an unfinished edit.
+
+![The popup after searching for docs-demo-counter and watching count change from 42 to 44](/devtools-screen-2.png)
+
+Expand the counter's own `history` array. Only `increment()` recorded the previous count there. Editing `count` directly skipped that method. The inspector's watch picked up both changes.
+
+Try setting `count` to `999`. The computed value `isAtMax` turns true. Call `reset` to set the count to zero, or reload this page to start the demo over.
+
+<div id="connected-viewmodels"></div>
+
+## Find a value
+
+Clear the search to see the tree again. Expand **DocsDemoNavVM** to find its breadcrumb and API section. Switch to the flat list if you don't know the parent.
+
+![The popup showing parent and child ViewModels in the documentation demo](/devtools-screen-1.png)
+
+Search by class name, instance ID or property. For a nested value, type a dot after the property name to see suggestions. Try `history.` on the counter. In an app with a `preferences` object, try `preferences.currency` or `preferences['currency']`.
+
+**Group VM properties** puts base members under **⚙️ _vm properties_** and leaves them out of search and suggestions. To search them, turn grouping off in **Settings** and enable **Show internals**.
+
+## What happens when you make a change?
+
+The inspector works on live objects. The Chrome extension processes inspection data locally, but your app can still save changes or send requests. Use a test account and data you can change safely. **Copy** puts a value on your clipboard. Saving a reference in Chrome makes the live object available as `$temp1`, `$temp2` and so on in the page console.
+
+- **Edit** an observable or **Toggle** a boolean to change the app's state. MobX reactions still run and interceptors can reject or adjust your edit.
+- **Call** runs the actual method. Enter arguments as you would between parentheses, for example `"blue", 2`. Only run code you trust.
+- **Force update bound view** refreshes the model's observable and computed fields. It can call `setPayload` with a shallow copy of an object or array payload and trigger lifecycle code. Ordinary field edits skip this step.
+
+### Computed values and getters
+
+To test a calculation, edit its inputs first. Editing `isAtMax` itself pins the result, even if the computed property has a setter. Changing `count` will no longer recalculate that result on this instance. Recreate the model or reload the page to run the original calculation again.
+
+The same debugging override is available for some ViewModel getters without setters. Imagine these getters on a model where `state.count` is observable.
+
+```ts
+get count() {
+  return this.state.count;
+}
+
+get doubleCount() {
+  return this.count * 2;
+}
+```
+
+Set `state.count` to `5` to see `count` become `5` and `doubleCount` become `10`. If you override `doubleCount` with `20`, both inputs stay at `5`. The override belongs to this instance. Reload or create a new instance to clear it. If the getter isn't editable or you want to keep normal updates, change `state.count` instead.
+
+Editing a field inside a plain snapshot can pin a copy on the nearest computed property. If a computed returns an observable object or a class instance, editing its fields changes the shared object in place. The getter can still return another object later.
 
 ## Chrome DevTools extension
 
-Use the Chrome side panel to inspect your application while you work. You can also open the **View Models** tab in DevTools. Both use the same inspector and work without the floating popup.
+You can use either Chrome panel without adding a popup to your app.
 
-![The Chrome side panel showing the Documentation store, a counter editor and its change history](/devtools-chrome-side-panel.png)
+1. In a [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) from 0.6.0 onward, open **Assets**. Download and extract `mobx-view-model-chrome-extension-<version>.zip`. The file uses the extension's own version number.
+2. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**. Select the extracted folder containing `manifest.json`.
+3. Check **Site access** in the extension's settings. Chrome requests access to HTTP and HTTPS sites on install or update. You can limit access to the sites you debug.
+4. Open your app. Choose **MobX View Models** from the side panel menu or pin the extension and click its toolbar icon. Since extension 0.2.1, the side panel follows the active tab in that window on allowed sites.
 
-1. Download `mobx-view-model-chrome-extension-<version>.zip` from **Assets** in a [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) (0.6.0 or later) and extract it.
-2. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**.
-3. Select the extracted folder containing `manifest.json`. Pin **MobX View Models** from Chrome's Extensions menu.
-4. Open **MobX View Models** from Chrome's side panel menu or the toolbar icon. Starting with extension 0.2.1, the panel connects automatically when you open it, switch tabs or visit another site.
+![The Chrome side panel beside the demo with the Documentation store selected](/devtools-chrome-side-panel.png)
 
-Chrome asks for access to HTTP and HTTPS sites when you install or update the extension. If you restrict **Site access** in Chrome, automatic inspection works only on allowed sites. Closing the side panel stops its inspection. See the [extension privacy policy](/other/chrome-extension-privacy) for details about local data processing and storage.
+To stay with one page, open Chrome DevTools on it and select **View Models**. Check the **»** menu if the tab is hidden. Both panels can be open at once. Each has its own store selection, search and watches.
 
-To [build from source](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension), run `pnpm install` and `pnpm build:extension` from the repository root and load `packages/chrome-extension/dist`.
+Select a store by name and number. The badge counts live models. Expand **Store data** for fields on the store itself.
 
-Try it on this site. Select **Documentation**, expand **DocsDemoCounterVM** and watch `count`. Call `increment` to see the new value appear in the history. You can also expand **Store data**, edit properties and toggle booleans. Changes affect the running application.
+![The View Models tab in Chrome DevTools with two stores and a live count editor](/devtools-chrome.png)
 
-![Chrome DevTools with two stores, a ViewModel tree and a live count editor](/devtools-chrome.png)
+To [build from source](https://github.com/js2me/mobx-view-model/tree/master/packages/chrome-extension#build-from-source), run `pnpm install` and `pnpm build:extension` at the repository root. Load `packages/chrome-extension/dist` as the unpacked folder.
 
-The current browser core exposes live stores created before you opened DevTools. The extension also uses the Vite plugin's store list. On older cores with only a creation hook, both panels can see the most recently announced store and live stores discovered while either panel was open. For a custom name, extra data or a core without hooks, register each store in development.
+### Name a store or share extra data
+
+To identify a store in Chrome, register it in development after you create it. Use the [DevTools package](#option-3-package-dependency) and import its inspector entry point. This works without mounting a popup.
 
 ```ts
 import { registerDevtoolsSource } from 'mobx-view-model-devtools/inspector';
@@ -38,39 +89,41 @@ const disconnect = registerDevtoolsSource({
   extras: { cart },
 });
 
-// Remove this registration on teardown
-disconnect();
+// Call this when the app tears down.
+export function stopInspection() {
+  disconnect();
+}
 ```
+
+Look for **Checkout** in the store picker and `cart` under **Extras**. Share only the objects you need. Calling `disconnect()` removes this registration. Chrome can still discover the store through the core or Vite plugin.
+
+<div id="installation"></div>
 
 ## In-page popup
 
-### Connected ViewModels
+The [DevTools package](https://github.com/js2me/mobx-view-model/tree/master/packages/devtools) is still in development. Its API may change.
 
-The inspector shows real parent/child ViewModels, observable state, computed values and methods.
+Choose one setup below. Keep it in development. The standalone script and Vite plugin expose `globalThis` under **Extras** and switch the popup to the latest store they connect.
 
-![DevTools inspecting the documentation ViewModel hierarchy in the compact glass panel](/devtools-screen-1.png)
+<div id="option-4-—-vite-plugin"></div>
 
-### Search and change history
+### Vite plugin {#option-4-vite-plugin}
 
-Find a model by its ID or property path, edit values and watch their changes.
+Install the [Vite plugin](/other/vite-plugin#installation) and enable the popup in `vite.config.ts`. The plugin connects stores automatically during development.
 
-![DevTools searching the counter ViewModel and showing the watch history for its count](/devtools-screen-2.png)  
+```ts
+import { mobxVmVitePlugin } from 'mobx-view-model-vite-plugin';
 
-Source: [mobx-view-model/packages/devtools](https://github.com/js2me/mobx-view-model/tree/master/packages/devtools)
+export default {
+  plugins: [mobxVmVitePlugin({ devtools: true })],
+};
+```
 
----
+<div id="option-1-—-async-script-recommended"></div>
 
-## Core compatibility
+### Standalone script {#option-1-async-script-recommended}
 
-The standalone script auto-discovers stores from the tested core versions **8.10.1, 9.3.16, 10.2.2 and 11.x**, in either script load order. It also supports an isolated MobX runtime in the application.
-
-For early **8.0.0**, which has no global store-creation hook, explicitly call `ViewModelDevtools.connect(viewModelStore)` as shown in [Option 3](#option-3-package-dependency). Both the oldest and latest core 8 releases are covered by browser and TypeScript compatibility checks.
-
-## Installation
-
-The easiest way to inject the devtools is via a `<script>` tag — no npm install required.
-
-### Option 1 — async script (recommended)
+Add this tag to your development HTML. You don't need to install a package.
 
 ```html
 <script
@@ -80,24 +133,21 @@ The easiest way to inject the devtools is via a `<script>` tag — no npm instal
 ></script>
 ```
 
-### Option 2 — dynamic fetch
+<div id="option-2-—-dynamic-fetch"></div>
 
-Use this approach when you need finer control over when the script is loaded (e.g. only in development mode):
+If you share the same HTML across builds, load the script conditionally in your browser entry point. This example uses Vite's development flag.
 
-```html
-<script>
-  fetch('https://unpkg.com/mobx-view-model-devtools/auto.global.js').then(async response => {
-    const script = await response.text();
-    const scriptElement = document.createElement('script');
-    scriptElement.innerHTML = script;
-    document.head.appendChild(scriptElement);
-  });
-</script>
+```ts
+if (import.meta.env.DEV) {
+  const script = document.createElement('script');
+  script.src = 'https://unpkg.com/mobx-view-model-devtools/auto.global.js';
+  script.crossOrigin = 'anonymous';
+  script.async = true;
+  document.head.appendChild(script);
+}
 ```
 
-### Option 3 — package dependency {#option-3-package-dependency}
-
-Install the devtools package with your package manager:
+### Connect a store yourself {#option-3-package-dependency}
 
 ::: code-group
 
@@ -115,80 +165,61 @@ yarn add mobx-view-model-devtools
 
 :::
 
-Then import and connect it directly from your application code:
+<div id="connecting-to-a-viewmodelstore"></div>
+<div id="example"></div>
+
+Pass the [store](/api/view-model-store/overview) your app uses. If you already have one, skip the constructor below. A new, empty store won't show models from another store.
 
 ```ts
+import { ViewModelStoreBase } from 'mobx-view-model';
 import { ViewModelDevtools } from 'mobx-view-model-devtools';
 
-ViewModelDevtools.connect(viewModelStore);
+const viewModelStore = new ViewModelStoreBase();
+const popup = ViewModelDevtools.connect(viewModelStore);
+
+// Call this when the app tears down.
+export function removePopup() {
+  popup.destroy();
+}
 ```
 
-To keep the devtools out of production bundles, load the package only in development:
+<div id="connecting-extra-data"></div>
+<div id="development-only-setup"></div>
+
+For a development-only import, use your bundler's development flag. Here `cart` is an existing object you want to inspect alongside the models.
 
 ```ts
-if (process.env.NODE_ENV === 'development') {
+if (import.meta.env.DEV) {
   import('mobx-view-model-devtools').then(({ ViewModelDevtools }) => {
-    ViewModelDevtools.connect(viewModelStore);
+    const popup = ViewModelDevtools.connect(viewModelStore);
+    ViewModelDevtools.connectExtras({ cart });
+    import.meta.hot?.dispose(() => popup.destroy());
   });
 }
 ```
 
-### Option 4 — Vite plugin
+## Core compatibility
 
-If you're using Vite, the [mobx-view-model-vite-plugin](/other/vite-plugin) can connect the devtools automatically — no manual setup required:
+The standalone script finds stores on tested core versions **8.10.1, 9.3.16, 10.2.2 and 11.x**. It works before or after the app loads, including when the app uses an isolated MobX runtime. If the app loads first, the script can pick up the most recently announced store.
 
-```ts
-import { mobxVmVitePlugin } from "mobx-view-model-vite-plugin";
+Core **8.0.0** has no global store creation hook. [Connect the popup explicitly](#option-3-package-dependency) or [register a source for Chrome](#name-a-store-or-share-extra-data). The package connection is tested with both 8.0.0 and 8.10.1.
 
-export default {
-  plugins: [mobxVmVitePlugin({ devtools: true })],
-};
-```
+## Stop inspecting
 
----
+- Click **Stop watching property changes** on a watched row to stop tracking it. Close the popup to pause live observation. Call `destroy()` on the popup instance to remove it and release its subscriptions and timers.
+- To keep the popup from coming back, remove the script or connection code, or set `devtools: false` in Vite and restart the dev server.
+- Close both Chrome panels to stop their updates. Restrict **Site access**, disable the extension or remove it in `chrome://extensions`. See the [extension privacy policy](/other/chrome-extension-privacy) for storage details.
 
-## Connecting to a ViewModelStore
+Reload the page to reset the debugging session. Closing a panel doesn't undo edits. Reloading can't reverse a request, erase saved app data or clear the clipboard.
 
-The automatic script and the Vite plugin subscribe to store creation and connect stores for you. The automatic script also connects the most recently created store if it loads after that store. Call `connect()` only when you import the package directly:
+## Troubleshooting
 
-```ts
-ViewModelDevtools.connect(viewModelStore);
-```
+**Chrome shows no stores.** Check site access and open the app directly in an HTTP or HTTPS tab. Chrome restricts internal pages. The inspector looks in the main document, so open an embedded app in its own tab.
 
-### Example
+**One store is missing.** The current browser core [tracks live stores](/api/view-models/view-models-config#hooks-getstores) with weak references. Chrome also reads the Vite plugin's list and popup connections. With older creation hooks, both panels can see the last announced store and live stores discovered while either panel was open. Open the panel before reloading the app or register the missing store explicitly.
 
-```ts
-import { ViewModelStoreBase } from 'mobx-view-model';
+**The popup is empty.** Clear the search, check which store you connected and open the screen that mounts your model. If the button itself is missing, check that your development flag is on and the browser loaded the script. Use the package if your site blocks the CDN.
 
-const viewModelStore = new ViewModelStoreBase();
+**An edit fails.** Check the notification. If the value changed or disappeared, reopen the editor on the current row. On pages that block `unsafe-eval`, try JSON such as `"blue"` or `{"count": 2}`. The editor also accepts `undefined`, `NaN`, `Infinity`, `-Infinity` and decimal BigInts such as `42n`. Other expressions may be blocked.
 
-ViewModelDevtools.connect(viewModelStore);
-```
-
----
-
-## Connecting extra data
-
-You can also expose arbitrary data (e.g. global stores, services) alongside your ViewModels:
-
-```ts
-ViewModelDevtools.connectExtras({ foo: 'bar' });
-```
-
-This is useful for attaching a `RootStore` or any other object you want to inspect in the panel.
-
----
-
-## Development-only setup
-
-To avoid loading devtools in production, wrap the injection in a condition:
-
-```ts
-if (import.meta.env.DEV) {
-  const script = document.createElement('script');
-  script.src = 'https://unpkg.com/mobx-view-model-devtools/auto.global.js';
-  script.crossOrigin = 'anonymous';
-  script.async = true;
-  document.head.appendChild(script);
-}
-```
+**Watch history restarted.** Chrome keeps history in memory. When you switch away and return, a watch can restart at the current value. Loading a new document starts a new session.
