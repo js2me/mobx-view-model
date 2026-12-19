@@ -53,7 +53,13 @@ get doubleCount() {
 }
 ```
 
-Set `state.count` to `5` to see `count` become `5` and `doubleCount` become `10`. If you override `doubleCount` with `20`, both inputs stay at `5`. The override belongs to this instance. Reload or create a new instance to clear it. If the getter isn't editable or you want to keep normal updates, change `state.count` instead.
+Set `state.count` to `5` to see `count` become `5` and `doubleCount` become `10`. If you override `doubleCount` with `20`, both inputs stay at `5`. Reload or create a new instance to clear the override.
+
+::: warning Plain getters
+DevTools can override a plain getter only on the ViewModel itself and only if it can track the getter's MobX dependencies. If DevTools can't access or track them (for example, in an isolated MobX runtime), edit the source observable (`state.count`) instead.
+
+When DevTools refreshes views after the first override, autoruns that read the same observables may run again even if the source values haven't changed.
+:::
 
 Editing a field inside a plain snapshot can pin a copy on the nearest computed property. If a computed returns an observable object or a class instance, editing its fields changes the shared object in place. The getter can still return another object later.
 
@@ -221,5 +227,7 @@ Reload the page to reset the debugging session. Closing a panel doesn't undo edi
 **The popup is empty.** Clear the search, check which store you connected and open the screen that mounts your model. If the button itself is missing, check that your development flag is on and the browser loaded the script. Use the package if your site blocks the CDN.
 
 **An edit fails.** Check the notification. If the value changed or disappeared, reopen the editor on the current row. On pages that block `unsafe-eval`, try JSON such as `"blue"` or `{"count": 2}`. The editor also accepts `undefined`, `NaN`, `Infinity`, `-Infinity` and decimal BigInts such as `42n`. Other expressions may be blocked.
+
+**Can't override a plain getter?** MobX builds with mangled internal property names may also prevent DevTools from tracking dependencies. Try editing the source observable.
 
 **Watch history restarted.** Chrome keeps history in memory. When you switch away and return, a watch can restart at the current value. Loading a new document starts a new session.
