@@ -12,7 +12,7 @@ const params = new URLSearchParams(location.search);
 if (params.has('isolated')) configure({ isolateGlobalState: true });
 
 class BaseVM extends ViewModelBase {
-  pageState = observable({ loading: false });
+  pageState = observable({ loading: false, title: 'Start' });
 
   get loading() {
     return this.pageState.loading;
@@ -25,6 +25,19 @@ class BaseVM extends ViewModelBase {
 
 class PageVM extends BaseVM {
   count = 1;
+  text = 'Hello';
+
+  get doubled() {
+    return this.count * 2;
+  }
+
+  get caption() {
+    return this.text.toUpperCase();
+  }
+
+  get summary() {
+    return { title: this.pageState.title, count: this.count };
+  }
 
   get isPageReady() {
     return !this.isLoading;
@@ -42,14 +55,28 @@ const model = store.define({
 });
 makeObservable(model, {
   count: observable,
+  text: observable,
   ...(params.has('computed') && {
+    doubled: computed,
+    caption: computed,
     loading: computed,
     isLoading: computed,
     isPageReady: computed,
   }),
 });
 autorun(() => {
-  document.querySelector('output')!.textContent = JSON.stringify([
+  const output = document.querySelector('output')!;
+  if (params.has('edit')) {
+    output.textContent = JSON.stringify({
+      count: model.count,
+      text: model.text,
+      doubled: model.doubled,
+      caption: model.caption,
+      title: model.summary.title,
+    });
+    return;
+  }
+  output.textContent = JSON.stringify([
     model.count,
     model.pageState.loading,
     model.loading,
