@@ -1,11 +1,15 @@
 import {
   autorun,
   computed,
+  configure,
   makeObservable,
   observable,
   runInAction,
 } from 'mobx';
 import { ViewModelBase, ViewModelStoreBase } from 'mobx-view-model';
+
+const params = new URLSearchParams(location.search);
+if (params.has('isolated')) configure({ isolateGlobalState: true });
 
 class BaseVM extends ViewModelBase {
   pageState = observable({ loading: false });
@@ -36,10 +40,9 @@ const model = store.define({
   payload: {},
   viewModels: store,
 });
-const annotated = new URLSearchParams(location.search).has('computed');
 makeObservable(model, {
   count: observable,
-  ...(annotated && {
+  ...(params.has('computed') && {
     loading: computed,
     isLoading: computed,
     isPageReady: computed,

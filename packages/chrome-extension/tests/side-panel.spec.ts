@@ -334,14 +334,19 @@ for (const client of ['side panel', 'DevTools']) {
   test.describe(`production MobX 6 in the ${client}`, () => {
     test.use({ autoDevTools: client === 'DevTools' });
 
-    for (const kind of ['getter', 'computed']) {
+    const cases = [
+      { kind: 'getter', query: '' },
+      { kind: 'computed', query: '?computed' },
+    ];
+    if (client === 'side panel')
+      cases.push({ kind: 'isolated getter', query: '?isolated' });
+
+    for (const { kind, query } of cases) {
       test(`pins inherited setterless ${kind} values independently`, async ({
         context,
       }) => {
         const app = context.pages()[0];
-        await app.goto(
-          `${url}loading/dist/index.html${kind === 'computed' ? '?computed' : ''}`,
-        );
+        await app.goto(`${url}loading/dist/index.html${query}`);
         const output = app.locator('output');
         await expect(output).toHaveText('[1,false,false,false,true]');
         const inspector =
