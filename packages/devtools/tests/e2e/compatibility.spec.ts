@@ -189,3 +189,37 @@ for (const runtime of ['shared', 'isolated']) {
     }
   });
 }
+
+test('standalone edits a fresh getter snapshot on core 9 (isolated)', async ({
+  page,
+}) => {
+  await page.goto('/compatibility.html?core=9&runtime=isolated&snapshot');
+  const output = page.locator('output');
+  const expected = { quantity: 2, title: 'Start' };
+  await expect(output).toHaveText(JSON.stringify(expected));
+  await page.getByText('snapshot', { exact: true }).click();
+
+  for (const [key, value, submit] of [
+    ['quantity', 5, 'Enter'],
+    ['title', 'First', 'Apply'],
+    ['quantity', 7, 'Apply'],
+    ['title', 'Second', 'Enter'],
+  ] as const) {
+    const row = page.locator('[data-depth]').filter({
+      has: page.getByText(key, { exact: true }),
+    });
+    const content = JSON.stringify(value);
+    await row.hover();
+    await row.getByTitle('Edit', { exact: true }).click();
+    const input = row.getByRole('textbox');
+    await input.fill(content);
+    if (submit === 'Enter') await input.press('Enter');
+    else await row.getByTitle('Apply', { exact: true }).click();
+
+    Object.assign(expected, { [key]: value });
+    await Promise.all([
+      expect(row.getByText(content, { exact: true })).toBeVisible(),
+      expect(output).toHaveText(JSON.stringify(expected)),
+    ]);
+  }
+});
