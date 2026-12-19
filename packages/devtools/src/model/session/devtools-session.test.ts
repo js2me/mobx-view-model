@@ -434,3 +434,30 @@ it.each(['mobx', 'mobx-v7'])(
     expect(vm.state.busy).toBe(true);
   },
 );
+
+it.each(['mobx', 'mobx-v7'])(
+  'recovers a throwing getter after its isolated %s dependency changes',
+  (name) => {
+    const host = createIsolatedHost(name);
+    const vm = {
+      id: 'model',
+      state: host.observable({ busy: false }),
+      get pending() {
+        if (this.state.busy) throw new Error('failed');
+        return false;
+      },
+    };
+    cleanup.push(host.autorun(() => void vm.state.busy));
+    connect({ store: store(vm) });
+    const value = () => row(session.read(), 'pending').value;
+    expect(value()).toBe('false');
+    host.runInAction(() => {
+      vm.state.busy = true;
+    });
+    expect(value()).toContain('Inaccessible');
+    host.runInAction(() => {
+      vm.state.busy = false;
+    });
+    expect(value()).toBe('false');
+  },
+);

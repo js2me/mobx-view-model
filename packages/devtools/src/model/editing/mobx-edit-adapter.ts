@@ -256,14 +256,7 @@ export function readPropertyValue(
   }
   // Track the row's normal read in the isolated runtime. This also works
   // when the source row is collapsed. Reuse the existing listener per atom.
-  if (runtime?.Atom) {
-    const { value, dependencies } = readTrackedGetter(runtime, host, key);
-    for (const dep of dependencies) {
-      if (dep.isMobXObservableValue || dep.isMobXComputedValue)
-        foreignAtomSignal(dep).reportObserved();
-    }
-    return value;
-  }
+  if (runtime?.Atom) return readTrackedGetter(runtime, host, key, true).value;
   if (!signal) return Reflect.get(host, key);
   signal.reportObserved();
   return untracked(() => Reflect.get(host, key));
@@ -463,6 +456,7 @@ function readTrackedGetter(
   runtime: GetterRuntime,
   host: object,
   key: PropertyKey,
+  observe = false,
 ) {
   let value: unknown;
   let failure: { error: unknown } | undefined;
@@ -473,6 +467,13 @@ function readTrackedGetter(
       failure = { error };
     }
   });
+  // Keep failed rows reactive so the next dependency change can restore them.
+  if (observe) {
+    for (const dep of dependencies) {
+      if (dep.isMobXObservableValue || dep.isMobXComputedValue)
+        foreignAtomSignal(dep).reportObserved();
+    }
+  }
   if (failure) throw failure.error;
   if (dependencies.length && runtime.Atom) getterRuntimes.set(host, runtime);
   return { value, dependencies };
