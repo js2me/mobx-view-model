@@ -14,6 +14,7 @@ import { isMobxObservableMap } from '../inspection/collection-like';
 // Read-only shape discovery shared with separately bundled MobX instances.
 // This module is the compatibility boundary for MobX internals.
 type MobxAtom = {
+  reportObserved?: () => boolean;
   reportChanged?: () => void;
   observers_?: Set<MobxAtom> | null;
   derivation?: unknown;
@@ -124,7 +125,11 @@ function canTrackNatively(HostAtom: HostAtomConstructor) {
   }
 }
 
-function observeForeignAtom(atom: MobxAtom, changed: () => void) {
+function observeForeignAtom(
+  atom: MobxAtom,
+  changed: () => void,
+  runtime?: GetterRuntime,
+) {
   if (atom.observe_) return atom.observe_(changed);
 
   // MobX 7 moved observe() out of the atom. Observable values still publish
@@ -138,14 +143,36 @@ function observeForeignAtom(atom: MobxAtom, changed: () => void) {
       if (index >= 0) listeners.splice(index, 1);
     };
   }
-  if (!atom.isMobXComputedValue) return;
+  if (!atom.isMobXComputedValue) {
+    // Array contents and collection keys expose a bare Atom. Re-observe
+    // only that atom in the host, without evaluating the VM getter again.
+    if (!runtime || !atom.reportObserved) return;
+    const read = atom.reportObserved.bind(atom);
+    if ('Computed' in runtime)
+      return observeWithComputed(runtime.Computed, read, changed);
+    const tracker = new runtime.Tracker('DevTools atom tracker', () => {
+      tracker.track(read);
+      changed();
+    });
+    tracker.track(read);
+    return () => tracker.dispose();
+  }
 
   // Track in the host runtime so an unobserved computed stays live while its
   // row is visible. Its setter runs disposal inside a host MobX action.
   const computed = atom as ComputedAtom;
-  const HostComputed = atom.constructor as new (
-    options: IComputedValueOptions<void>,
-  ) => ComputedAtom & { keepAlive_: boolean; suspend_(): void; set(): void };
+  return observeWithComputed(
+    atom.constructor as ComputedTracker,
+    () => computed.get(),
+    changed,
+  );
+}
+
+function observeWithComputed(
+  HostComputed: ComputedTracker,
+  read: () => void,
+  changed: () => void,
+) {
   let recomputed = false;
   const tracker = new HostComputed({
     name: 'DevTools property tracker',
@@ -153,7 +180,7 @@ function observeForeignAtom(atom: MobxAtom, changed: () => void) {
     get() {
       recomputed = true;
       try {
-        computed.get();
+        read();
       } catch {
         // The row handles the original getter error on read.
       }
@@ -198,14 +225,14 @@ function getForeignSignal(host: object, key: string) {
   return foreignAtomSignal(atom);
 }
 
-function foreignAtomSignal(atom: MobxAtom) {
+function foreignAtomSignal(atom: MobxAtom, runtime?: GetterRuntime) {
   const cached = foreignSignals.get(atom);
   if (cached) return cached;
   let stop: (() => void) | undefined;
   const signal = createAtom(
     'foreign MobX property',
     () => {
-      stop = observeForeignAtom(atom, () => signal.reportChanged());
+      stop = observeForeignAtom(atom, () => signal.reportChanged(), runtime);
     },
     () => {
       stop?.();
@@ -366,6 +393,7 @@ type Dependencies = { observing_: MobxAtom[] };
 type ComputedTracker = new (
   options: IComputedValueOptions<void>,
 ) => Dependencies & {
+  onBecomeStale_(): void;
   get(): void;
   keepAlive_: boolean;
   suspend_(): void;
@@ -397,27 +425,28 @@ function getterRuntime(host: object): GetterRuntime {
     }
     // Isolated bundles do not share dependency tracking. Borrow a constructor,
     // never run an application's reaction or modify its tracking function.
+    // Prefer a Reaction for synchronous array updates. A computed-only
+    // host needs to defer re-tracking until invalidation has finished.
+    let Computed: ComputedTracker | undefined;
     for (const atom of admin.values_.values()) {
-      if (atom.isMobXComputedValue) {
-        const Computed = mobxConstructor<ComputedTracker>(
+      if (atom.isMobXComputedValue)
+        Computed ??= mobxConstructor<ComputedTracker>(
           atom,
           'isMobXComputedValue',
         );
-        if (Computed) return { Atom, Computed };
-      }
       for (const observer of atom.observers_ ?? []) {
         const Tracker = mobxConstructor<typeof Reaction>(
           observer,
           'isMobXReaction',
         );
         if (Tracker) return { Atom, Tracker };
-        const Computed = mobxConstructor<ComputedTracker>(
+        Computed ??= mobxConstructor<ComputedTracker>(
           observer,
           'isMobXComputedValue',
         );
-        if (Computed) return { Atom, Computed };
       }
     }
+    if (Computed) return { Atom, Computed };
   }
   return { Tracker: Reaction };
 }
@@ -470,8 +499,12 @@ function readTrackedGetter(
   // Keep failed rows reactive so the next dependency change can restore them.
   if (observe) {
     for (const dep of dependencies) {
-      if (dep.isMobXObservableValue || dep.isMobXComputedValue)
-        foreignAtomSignal(dep).reportObserved();
+      if (
+        dep.isMobXObservableValue ||
+        dep.isMobXComputedValue ||
+        dep.reportObserved
+      )
+        foreignAtomSignal(dep, runtime).reportObserved();
     }
   }
   if (failure) throw failure.error;
