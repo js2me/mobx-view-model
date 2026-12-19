@@ -271,3 +271,21 @@ it('refreshes source-only consumers at most once during the initial rebind', () 
     stop();
   }
 });
+
+it('rejects and rolls back a proxy reading through the raw target', async () => {
+  const target = new Model();
+  const proxy = new Proxy(target, {
+    get: (object, key) => Reflect.get(object, key),
+  });
+  const ui = inspect(proxy, ['busy'], () => proxy.busy);
+  await ui.user.click(ui.row.getByTitle('Toggle'));
+  expect(ui.notifications[0].title).toContain('Read-only getter');
+  expect(Object.hasOwn(target, 'busy')).toBe(false);
+  expect(target.state.busy).toBe(false);
+  act(() =>
+    runInAction(() => {
+      target.state.busy = true;
+    }),
+  );
+  ui.expectApp(true);
+});

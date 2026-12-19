@@ -195,6 +195,10 @@ function getForeignSignal(host: object, key: string) {
   // dispose the subscription even when both bundles share global state.
   if (!atom.isMobXComputedValue && canTrackNatively(HostAtom)) return;
 
+  return foreignAtomSignal(atom);
+}
+
+function foreignAtomSignal(atom: MobxAtom) {
   const cached = foreignSignals.get(atom);
   if (cached) return cached;
   let stop: (() => void) | undefined;
@@ -224,6 +228,7 @@ export function readPropertyValue(
   vm = false,
 ) {
   let signal: IAtom | undefined;
+  let runtime: GetterRuntime | undefined;
   if (observed) {
     try {
       signal = untracked(() => getForeignSignal(host, key));
@@ -242,10 +247,22 @@ export function readPropertyValue(
           getterRows.set(host, rows);
         }
         rows.reportObserved();
+        if (isPlainGetter(host, key))
+          runtime = untracked(() => getterRuntime(host));
       }
     } catch {
       // A proxy may allow property reads but restrict metadata access.
     }
+  }
+  // Track the row's normal read in the isolated runtime. This also works
+  // when the source row is collapsed. Reuse the existing listener per atom.
+  if (runtime?.Atom) {
+    const { value, dependencies } = readTrackedGetter(runtime, host, key);
+    for (const dep of dependencies) {
+      if (dep.isMobXObservableValue || dep.isMobXComputedValue)
+        foreignAtomSignal(dep).reportObserved();
+    }
+    return value;
   }
   if (!signal) return Reflect.get(host, key);
   signal.reportObserved();
@@ -297,8 +314,29 @@ function mobxConstructor<T>(instance: object, marker: string): T | undefined {
   }
 }
 
+class UnsupportedRuntimeError extends Error {}
+
 function unsupportedRuntime(): never {
-  throw new Error('Read-only getter (unsupported MobX runtime)');
+  throw new UnsupportedRuntimeError(
+    'Read-only getter (unsupported MobX runtime)',
+  );
+}
+
+function isPlainGetter(host: object, key: string) {
+  for (
+    let owner: object | null = host;
+    owner && owner !== Object.prototype;
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+    if (descriptor)
+      return (
+        !!descriptor.get &&
+        !descriptor.set &&
+        !getterOverrides.has(descriptor.get)
+      );
+  }
+  return false;
 }
 
 function getterAdministration(value: object) {
@@ -319,10 +357,15 @@ function* getterAdministrations(host: object) {
   const own = getterAdministration(host);
   if (own) yield own;
   for (const key of Object.keys(host)) {
-    const value = Object.getOwnPropertyDescriptor(host, key)?.value;
-    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-    const admin = getterAdministration(value);
-    if (admin) yield admin;
+    try {
+      const value = Object.getOwnPropertyDescriptor(host, key)?.value;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const admin = getterAdministration(value);
+      if (admin) yield admin;
+    } catch (error) {
+      if (error instanceof UnsupportedRuntimeError) throw error;
+      // An opaque sibling can forbid metadata access (e.g. ownKeys).
+    }
   }
 }
 
@@ -354,7 +397,11 @@ function getterRuntime(host: object): GetterRuntime {
       'isMobXAtom',
     );
     if (!Atom) continue;
-    if (canTrackNatively(Atom)) break;
+    if (canTrackNatively(Atom)) {
+      const runtime = { Tracker: Reaction };
+      getterRuntimes.set(host, runtime);
+      return runtime;
+    }
     // Isolated bundles do not share dependency tracking. Borrow a constructor,
     // never run an application's reaction or modify its tracking function.
     for (const atom of admin.values_.values()) {
@@ -412,6 +459,31 @@ function trackGetter(runtime: GetterRuntime, read: () => void) {
   }
 }
 
+function readTrackedGetter(
+  runtime: GetterRuntime,
+  host: object,
+  key: PropertyKey,
+) {
+  let value: unknown;
+  let failure: { error: unknown } | undefined;
+  const dependencies = trackGetter(runtime, () => {
+    try {
+      value = Reflect.get(host, key);
+    } catch (error) {
+      failure = { error };
+    }
+  });
+  if (failure) throw failure.error;
+  if (dependencies.length && runtime.Atom) getterRuntimes.set(host, runtime);
+  return { value, dependencies };
+}
+
+function invertBoolean(value: unknown) {
+  if (typeof value !== 'boolean')
+    throw new Error('Getter is no longer boolean');
+  return !value;
+}
+
 const getterOverrides = new WeakMap<
   Function,
   {
@@ -433,6 +505,7 @@ export function overrideGetterValue(
   key: PropertyKey,
   descriptor: PropertyDescriptor,
   value: unknown,
+  toggle: boolean,
 ) {
   const getter = descriptor.get!;
   const existing = getterOverrides.get(getter);
@@ -441,6 +514,7 @@ export function overrideGetterValue(
     existing.key === key &&
     Object.hasOwn(host, key)
   ) {
+    if (toggle) value = invertBoolean(existing.value);
     if (!Object.is(existing.value, value)) {
       existing.value = value;
       existing.signal.reportChanged();
@@ -449,15 +523,13 @@ export function overrideGetterValue(
     return;
   }
   const runtime = getterRuntime(host);
-  let failure: { error: unknown } | undefined;
-  const dependencies = trackGetter(runtime, () => {
-    try {
-      getter.call(host);
-    } catch (error) {
-      failure = { error };
-    }
-  });
-  if (failure) throw failure.error;
+  const { value: current, dependencies } = readTrackedGetter(
+    runtime,
+    host,
+    key,
+  );
+  // Invert the live probe result even if the cached row missed a change.
+  if (toggle) value = invertBoolean(current);
   if (
     !dependencies.length ||
     dependencies.some(
@@ -483,8 +555,10 @@ export function overrideGetterValue(
     local: runtime.Atom ? createAtom('DevTools getter row') : undefined,
     value,
   };
+  let verified = false;
   function readOverride(this: object) {
     if (this !== host) return getter.call(this);
+    verified = true;
     override.signal.reportObserved();
     override.local?.reportObserved();
     return override.value;
@@ -496,7 +570,13 @@ export function overrideGetterValue(
       enumerable: descriptor.enumerable,
       configurable: true,
     });
-    if (Object.getOwnPropertyDescriptor(host, key)?.get !== readOverride)
+    // A proxy may install the descriptor on its target but read with a
+    // different receiver. Confirm the override was actually used.
+    if (
+      Object.getOwnPropertyDescriptor(host, key)?.get !== readOverride ||
+      !Object.is(Reflect.get(host, key), value) ||
+      !verified
+    )
       throw new Error('Read-only getter (override was rejected)');
   } catch (error) {
     // A proxy can apply the definition and then throw during verification.
@@ -517,7 +597,6 @@ export function overrideGetterValue(
     }
     throw error;
   }
-  if (runtime.Atom) getterRuntimes.set(host, runtime);
   getterOverrides.set(readOverride, override);
   // Separate, short-lived atom: subscribers to sibling getters must not
   // remain subscribed to the override after the initial batched refresh.

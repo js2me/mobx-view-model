@@ -1,25 +1,15 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { runInThisContext } from 'node:vm';
 import { act, cleanup } from '@testing-library/react';
 import { autorun, observable, runInAction } from 'mobx';
 import { describe, expect, it } from 'vitest';
 import { readPropertyValue } from '@/model/editing/mobx-edit-adapter';
 import { inspect } from './inspect';
+import { createIsolatedHost, loadMobx } from './mobx-test-host';
 
 // Simulate two independent bundles of the same MobX build, including distinct
 // administration symbols, while retaining MobX's default shared global state.
 const require = createRequire(import.meta.url);
-function loadMobx(name: string, build = 'development') {
-  const source = readFileSync(
-    require.resolve(`${name}/dist/mobx.cjs.${build}.js`),
-    'utf8',
-  );
-  const exports = {};
-  runInThisContext(`(function(exports) {${source}\n})`)(exports);
-  return exports as typeof import('mobx');
-}
 const appMobx = loadMobx('mobx');
 
 describe('application and devtools MobX bundles', () => {
@@ -129,12 +119,6 @@ it.each(['key', undefined, {}])(
     ui.expectApp(70);
   },
 );
-
-function createIsolatedHost(name = 'mobx') {
-  const host = loadMobx(name);
-  host.configure({ isolateGlobalState: true, enforceActions: 'never' });
-  return host;
-}
 
 it('updates repeated computed overrides when the host MobX runtime is isolated', async () => {
   const host = createIsolatedHost();
@@ -423,4 +407,74 @@ it('reports pre-minified MobX internals as read-only', async () => {
     'Read-only getter (unsupported MobX runtime)',
   );
   expect(Object.getOwnPropertyDescriptor(model, 'busy')).toEqual(original);
+});
+
+it.each(['mobx', 'mobx-v7'])(
+  'toggles a live getter after an external isolated %s change despite an opaque sibling',
+  async (name) => {
+    const host = createIsolatedHost(name);
+    class Model {
+      opaque = new Proxy(
+        {},
+        {
+          ownKeys() {
+            throw new Error('unavailable');
+          },
+        },
+      );
+      state = host.observable({ busy: false });
+      get pending() {
+        return this.state.busy;
+      }
+    }
+    const vm = new Model();
+    const seen: boolean[] = [];
+    const stop = host.autorun(() => {
+      seen.push(vm.pending);
+    });
+    try {
+      const ui = inspect(vm, ['pending'], () => null);
+      act(() =>
+        host.runInAction(() => {
+          vm.state.busy = true;
+        }),
+      );
+      expect(ui.row.getByText('true')).toBeInTheDocument();
+      await ui.user.click(ui.row.getByTitle('Toggle'));
+      expect(ui.notifications).toEqual([]);
+      expect(vm.state.busy).toBe(true);
+      expect(vm.pending).toBe(false);
+      expect(seen).toEqual([false, true, false]);
+    } finally {
+      stop();
+    }
+  },
+);
+
+it('inverts the live getter even if the visible boolean is stale', async () => {
+  const host = createIsolatedHost();
+  const model = {
+    state: host.observable({ busy: false }),
+    forced: false,
+    get active() {
+      return this.state.busy || this.forced;
+    },
+  };
+  const seen: boolean[] = [];
+  const stop = host.autorun(() => {
+    seen.push(model.active);
+  });
+  try {
+    const ui = inspect(model, ['active'], () => null);
+    model.forced = true;
+    expect(model.active).toBe(true);
+    expect(ui.row.getByText('false')).toBeInTheDocument();
+    await ui.user.click(ui.row.getByTitle('Toggle'));
+    expect(ui.notifications).toEqual([]);
+    expect(model.active).toBe(false);
+    expect(model.forced).toBe(true);
+    expect(seen).toEqual([false, false]);
+  } finally {
+    stop();
+  }
 });

@@ -2,6 +2,7 @@
 import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPubSub } from 'yummies/complex';
+import { createIsolatedHost } from '../../../tests/ui/mobx-test-host';
 import {
   DevtoolsSession,
   type DevtoolsSource,
@@ -369,3 +370,67 @@ it('only offers plain getter overrides on VM rows', () => {
     expect(state.enabled).toBe(false);
   }
 });
+
+it.each(['mobx', 'mobx-v7'])(
+  'refreshes getter rows and toggles the live value on isolated %s',
+  (name) => {
+    const host = createIsolatedHost(name);
+    class Base {
+      id = 'model';
+      state = host.observable({ busy: false });
+      get active() {
+        return this.state.busy;
+      }
+      get pending() {
+        return this.active;
+      }
+    }
+    class Model extends Base {
+      count = 1;
+      constructor() {
+        super();
+        host.makeObservable(this, { count: host.observable });
+      }
+      get ready() {
+        return !this.pending;
+      }
+    }
+    const vm = new Model();
+    const seen: boolean[] = [];
+    cleanup.push(
+      host.autorun(() => {
+        if (vm.count) seen.push(vm.pending);
+      }),
+    );
+    connect({ store: store(vm) });
+    let view = session.read();
+    expect(row(view, 'state').expanded).toBe(false);
+    host.runInAction(() => {
+      vm.state.busy = true;
+    });
+    view = session.read();
+    expect(row(view, 'active').value).toBe('true');
+    expect(row(view, 'pending').value).toBe('true');
+    expect(row(view, 'ready').value).toBe('false');
+    host.runInAction(() => {
+      vm.state.busy = false;
+    });
+    view = perform(view, 'state', 'expand');
+    expect(row(view, 'pending').value).toBe('false');
+    view = perform(view, 'busy', 'toggle');
+    expect(vm.state.busy).toBe(true);
+    expect(row(view, 'pending').value).toBe('true');
+    expect(row(view, 'ready').value).toBe('false');
+    view = perform(view, 'pending', 'toggle');
+    expect(row(view, 'pending').value).toBe('false');
+    expect(vm.state.busy).toBe(true);
+    expect(seen).toEqual([false, true, false, true, false]);
+    view = perform(view, 'state', 'expand');
+    view = perform(view, 'active', 'toggle');
+    expect(row(view, 'active').value).toBe('false');
+    expect(row(view, 'pending').value).toBe('false');
+    view = perform(view, 'pending', 'toggle');
+    expect(row(view, 'ready').value).toBe('false');
+    expect(vm.state.busy).toBe(true);
+  },
+);

@@ -69,6 +69,7 @@ export function setPropertyValue(
   key: PropertyKey,
   value: unknown,
   vm = false,
+  toggle = false,
 ): SetPropertyValueResult {
   try {
     const mode = propertyWriteMode(object, key, vm);
@@ -77,7 +78,7 @@ export function setPropertyValue(
       if (mode === 'computed')
         overrideComputedValue(object, key as string, value);
       else if (typeof mode === 'object')
-        overrideGetterValue(object, key, mode, value);
+        overrideGetterValue(object, key, mode, value, toggle);
       else if (!Reflect.set(object, key, value)) {
         throw new Error(`Cannot update property "${String(key)}"`);
       }

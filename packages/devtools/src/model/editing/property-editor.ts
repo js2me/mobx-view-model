@@ -278,13 +278,13 @@ export class PropertyEditor {
     }
 
     const nextValue = !this.host.data;
-    this.commitParsedEdit(nextValue);
+    this.commitParsedEdit(nextValue, true);
   }
 
-  private commitParsedEdit(parsed: unknown): boolean {
+  private commitParsedEdit(parsed: unknown, toggle = false): boolean {
     let result: ReturnType<PropertyEditor['applyParsedEdit']>;
     try {
-      result = this.applyParsedEdit(parsed);
+      result = this.applyParsedEdit(parsed, toggle);
     } catch (error) {
       result = { ok: false, error: formatEditError(error) };
     }
@@ -346,7 +346,10 @@ export class PropertyEditor {
     }
   }
 
-  private applyParsedEdit(parsed: unknown): {
+  private applyParsedEdit(
+    parsed: unknown,
+    toggle: boolean,
+  ): {
     ok: boolean;
     error?: string;
     notifies?: boolean;
@@ -413,6 +416,7 @@ export class PropertyEditor {
       h.property,
       parsed,
       h.parentListItem instanceof VMListItem,
+      toggle,
     );
 
     return result;
