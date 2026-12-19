@@ -13,6 +13,7 @@ import {
 } from '../inspection/collection-like';
 import { isInaccessible } from '../inspection/safe-access';
 import { PropertyListItem } from '../list-item/property-list-item';
+import { VMListItem } from '../list-item/vm-list-item';
 import { formatSearchSegmentKey } from '../search/format-search-key';
 import { PropertyEditPropagation } from './property-edit-propagation';
 import { resolveComputedProducerForEdit } from './resolve-computed-producer';
@@ -20,7 +21,7 @@ import {
   setMapEntryValue,
   setSetEntryValue,
 } from './set-collection-entry-value';
-import { setPropertyValue } from './set-property-value';
+import { propertyWriteMode, setPropertyValue } from './set-property-value';
 
 export interface PropertyEditorHost {
   readonly property: Maybe<string>;
@@ -49,7 +50,7 @@ function formatEditError(error: unknown) {
 const annotations: ObservableAnnotationsArray<PropertyEditor> = [
   [annotation.observableRef, 'editContent'],
   [annotation.observable, 'isEditMode', 'isFunctionCall'],
-  [annotation.computed, 'isEditable', 'editableContent'],
+  [annotation.computed, 'isEditable', 'isReadOnlyGetter', 'editableContent'],
   [action, 'handleChangeEditContent', 'handleEditKeyDown', 'confirmEdit'],
   [
     annotation.actionBound,
@@ -79,13 +80,30 @@ export class PropertyEditor {
     applyObservable(this, annotations);
   }
 
+  get isReadOnlyGetter() {
+    const h = this.host;
+    if (h.property == null || h.collectionEntryKind || h.getPreview)
+      return false;
+    try {
+      return (
+        propertyWriteMode(
+          h.parentListItem.data,
+          h.property,
+          h.parentListItem instanceof VMListItem,
+        ) === 'readonly'
+      );
+    } catch {
+      return true;
+    }
+  }
+
   get isEditable() {
     const host = this.host;
     if (host.isInaccessible || isInaccessible(host.parentListItem.data)) {
       return false;
     }
 
-    if (host.getPreview) {
+    if (host.getPreview || this.isReadOnlyGetter) {
       return false;
     }
 
@@ -211,6 +229,7 @@ export class PropertyEditor {
   }
 
   startEdit() {
+    if (!this.isEditable) return;
     this.isFunctionCall = false;
     this.functionTarget = undefined;
     this.captureMapEditTargets();
@@ -389,7 +408,12 @@ export class PropertyEditor {
       return { ok: false, error: 'Property key is missing' };
     }
 
-    const result = setPropertyValue(h.parentListItem.data, h.property, parsed);
+    const result = setPropertyValue(
+      h.parentListItem.data,
+      h.property,
+      parsed,
+      h.parentListItem instanceof VMListItem,
+    );
 
     return result;
   }

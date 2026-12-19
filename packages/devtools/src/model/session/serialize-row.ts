@@ -127,6 +127,7 @@ export function serializeRow(
   let value: string;
   try {
     value = preview(item);
+    if (!history && item.editor.isReadOnlyGetter) value += ' (read-only)';
   } catch {
     value = INACCESSIBLE_DISPLAY_LABEL;
   }

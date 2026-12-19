@@ -329,3 +329,43 @@ it('combines Vite, standalone and explicit sources without duplicating or openin
   expect(row(view, 'note').value).toBe('"from popup"');
   expect(define).not.toHaveBeenCalled();
 });
+
+it('only offers plain getter overrides on VM rows', () => {
+  const state = observable({ enabled: false });
+  class Base {
+    get enabled() {
+      return state.enabled;
+    }
+  }
+  class Model extends Base {
+    id = 'model';
+    get disabled() {
+      return !this.enabled;
+    }
+  }
+  const vm = new Model();
+  const source = Object.defineProperty(store(vm), 'storeFlag', {
+    get: () => state.enabled,
+    configurable: true,
+  });
+  const extras = {
+    get extraFlag() {
+      return state.enabled;
+    },
+  };
+  connect({ store: source, extras });
+  let view = perform(session.read(), 'Store data', 'expand');
+  for (const key of ['extraFlag', 'storeFlag']) {
+    expect(row(view, key).value).toContain('read-only');
+    expect(row(view, key).operations.map((op) => op.id)).not.toContain(
+      'toggle',
+    );
+    expect(row(view, key).operations.map((op) => op.id)).not.toContain('edit');
+  }
+  for (const value of [true, false]) {
+    view = perform(view, 'enabled', 'toggle');
+    expect(row(view, 'disabled').value).toBe(String(!value));
+    expect(vm.enabled).toBe(value);
+    expect(state.enabled).toBe(false);
+  }
+});

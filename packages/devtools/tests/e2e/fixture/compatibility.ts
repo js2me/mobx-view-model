@@ -51,6 +51,10 @@ let store = new core.ViewModelStoreBase();
 const manual = params.get('core') === '8.0' || params.get('entry') === 'module';
 class CompatibilityVM extends core.ViewModelBase {
   legacyLabel = 'ready';
+  state = observable({ loading: false });
+  get isLoading() {
+    return this.state.loading;
+  }
   @observable accessor count = 2;
 
   @computed get enabled() {
@@ -73,7 +77,9 @@ if (params.has('runtime')) {
   const output = document.createElement('output');
   document.body.appendChild(output);
   autorun(() => {
-    output.textContent = model.summary;
+    output.textContent = params.has('getter')
+      ? JSON.stringify([model.isLoading, model.state.loading])
+      : model.summary;
   });
 }
 

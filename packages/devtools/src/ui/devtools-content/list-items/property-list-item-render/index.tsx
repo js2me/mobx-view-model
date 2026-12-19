@@ -73,6 +73,9 @@ export const PropertyListItemRender = observer(
       >
         <span className={css.propertyContent} onClick={item.handleClick}>
           {content}
+          {item.editor.isReadOnlyGetter && (
+            <span className={css.propertySuffix}> (read-only)</span>
+          )}
           {item.extraContent ? (
             <span className={css.propertySuffix}>{item.extraContent}</span>
           ) : null}

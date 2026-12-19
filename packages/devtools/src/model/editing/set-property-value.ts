@@ -2,6 +2,7 @@ import { runInAction } from 'mobx';
 import {
   isMobxComputedProperty,
   overrideComputedValue,
+  overrideGetterValue,
   propertyWriteNotifies,
 } from './mobx-edit-adapter';
 
@@ -9,24 +10,79 @@ export type SetPropertyValueResult =
   | { ok: true; notifies: boolean }
   | { ok: false; error: string };
 
+function isInstanceTarget(host: object) {
+  // A registered row can still point at a prototype or a platform object.
+  // Inspect descriptors only, including for objects from another realm.
+  for (
+    let current: object | null = host;
+    current;
+    current = Object.getPrototypeOf(current)
+  ) {
+    const constructor = Object.getOwnPropertyDescriptor(
+      current,
+      'constructor',
+    )?.value;
+    if (typeof constructor !== 'function') continue;
+    if (
+      Object.getOwnPropertyDescriptor(constructor, 'prototype')?.value === host
+    )
+      return false;
+    if (
+      Object.getPrototypeOf(current) &&
+      Function.prototype.toString.call(constructor).includes('[native code]')
+    )
+      return false;
+  }
+  return true;
+}
+
+export function propertyWriteMode(host: object, key: PropertyKey, vm: boolean) {
+  if (typeof key === 'string' && isMobxComputedProperty(host, key))
+    return 'computed';
+  if (propertyWriteNotifies(host, key)) return 'observable';
+  for (
+    let owner: object | null = host;
+    owner;
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+    if (!descriptor) continue;
+    if ('value' in descriptor || descriptor.set) return 'assign';
+    if (
+      !vm ||
+      !descriptor.get ||
+      !isInstanceTarget(host) ||
+      owner === Object.prototype ||
+      (owner === host
+        ? !descriptor.configurable
+        : !Object.isExtensible(host)) ||
+      Function.prototype.toString.call(descriptor.get).includes('[native code]')
+    )
+      return 'readonly';
+    return descriptor;
+  }
+  return 'assign';
+}
+
 export function setPropertyValue(
   object: object,
   key: PropertyKey,
   value: unknown,
+  vm = false,
 ): SetPropertyValueResult {
   try {
-    if (typeof key === 'string' && isMobxComputedProperty(object, key)) {
-      overrideComputedValue(object, key, value);
-      return { ok: true, notifies: true };
-    }
-
-    const notifies = propertyWriteNotifies(object, key);
+    const mode = propertyWriteMode(object, key, vm);
+    if (mode === 'readonly') return { ok: false, error: 'Read-only getter' };
     runInAction(() => {
-      if (!Reflect.set(object, key, value)) {
+      if (mode === 'computed')
+        overrideComputedValue(object, key as string, value);
+      else if (typeof mode === 'object')
+        overrideGetterValue(object, key, mode, value);
+      else if (!Reflect.set(object, key, value)) {
         throw new Error(`Cannot update property "${String(key)}"`);
       }
     });
-    return { ok: true, notifies };
+    return { ok: true, notifies: mode !== 'assign' };
   } catch (error) {
     return {
       ok: false,

@@ -15,6 +15,7 @@ import { isMobxObservableMap } from '../inspection/collection-like';
 // This module is the compatibility boundary for MobX internals.
 type MobxAtom = {
   reportChanged?: () => void;
+  observers_?: Set<MobxAtom> | null;
   derivation?: unknown;
   observe_?: (listener: () => void) => () => void;
   isMobXObservableValue?: boolean;
@@ -211,15 +212,37 @@ function getForeignSignal(host: object, key: string) {
   return signal;
 }
 
+// Isolated host atoms cannot invalidate the inspector's cached plain rows.
+// Refresh these rows once when installing each override. Subsequent reads
+// subscribe to the individual override through its local signal.
+const getterRows = new WeakMap<object, IAtom>();
+
 export function readPropertyValue(
   host: object,
   key: string,
   observed: boolean,
+  vm = false,
 ) {
   let signal: IAtom | undefined;
   if (observed) {
     try {
       signal = untracked(() => getForeignSignal(host, key));
+      if (
+        vm &&
+        !signal &&
+        !Object.hasOwn(
+          Object.getOwnPropertyDescriptor(host, key) ?? {},
+          'value',
+        ) &&
+        !getMobxPropertyAtom(host, key)
+      ) {
+        let rows = getterRows.get(host);
+        if (!rows) {
+          rows = createAtom('DevTools plain getter rows');
+          getterRows.set(host, rows);
+        }
+        rows.reportObserved();
+      }
     } catch {
       // A proxy may allow property reads but restrict metadata access.
     }
@@ -250,10 +273,258 @@ type ComputedAtom = MobxAtom & {
 };
 
 type OverrideSignal = {
-  observers_: Set<ComputedAtom> | null;
+  observers_: Set<MobxAtom> | null;
   reportObserved(): boolean;
   reportChanged(): void;
 };
+
+// MobX puts the type marker on the base prototype. An observer may be a
+// subclass with an application-specific constructor or an own accessor.
+function mobxConstructor<T>(instance: object, marker: string): T | undefined {
+  for (
+    let proto = Object.getPrototypeOf(instance);
+    proto;
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    if (Object.getOwnPropertyDescriptor(proto, marker)?.value !== true)
+      continue;
+    const ctor = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
+    if (
+      typeof ctor === 'function' &&
+      Object.getOwnPropertyDescriptor(ctor, 'prototype')?.value === proto
+    )
+      return ctor as T;
+  }
+}
+
+function unsupportedRuntime(): never {
+  throw new Error('Read-only getter (unsupported MobX runtime)');
+}
+
+function getterAdministration(value: object) {
+  const admin = findMobxAdministration(value);
+  if (admin) return admin;
+  // Some pre-minified distributions rename all private tracking fields.
+  // Do not mix their dependency layout with the inspector's Reaction.
+  for (const symbol of Object.getOwnPropertySymbols(value)) {
+    if (symbol.description !== 'mobx administration') continue;
+    const candidate = Object.getOwnPropertyDescriptor(value, symbol)?.value;
+    if (candidate?.isMobXObservableObjectAdministration) unsupportedRuntime();
+  }
+}
+
+// A plain getter has no atom of its own. Only use the VM and its immediate
+// data fields to locate a compatible runtime. Never evaluate sibling getters.
+function* getterAdministrations(host: object) {
+  const own = getterAdministration(host);
+  if (own) yield own;
+  for (const key of Object.keys(host)) {
+    const value = Object.getOwnPropertyDescriptor(host, key)?.value;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const admin = getterAdministration(value);
+    if (admin) yield admin;
+  }
+}
+
+type Dependencies = { observing_: MobxAtom[] };
+type ComputedTracker = new (
+  options: IComputedValueOptions<void>,
+) => Dependencies & {
+  get(): void;
+  keepAlive_: boolean;
+  suspend_(): void;
+  set(): void;
+};
+type GetterRuntime = { Atom?: HostAtomConstructor } & (
+  | { Tracker: typeof Reaction }
+  | { Computed: ComputedTracker }
+);
+
+// The first edit can detach the last host reaction from the original state.
+// Retain only constructors, never the probe or application subscriptions.
+const getterRuntimes = new WeakMap<object, GetterRuntime>();
+
+function getterRuntime(host: object): GetterRuntime {
+  const cached = getterRuntimes.get(host);
+  if (cached) return cached;
+  for (const admin of getterAdministrations(host)) {
+    if (!admin.keysAtom_) continue;
+    const Atom = mobxConstructor<HostAtomConstructor>(
+      admin.keysAtom_,
+      'isMobXAtom',
+    );
+    if (!Atom) continue;
+    if (canTrackNatively(Atom)) break;
+    // Isolated bundles do not share dependency tracking. Borrow a constructor,
+    // never run an application's reaction or modify its tracking function.
+    for (const atom of admin.values_.values()) {
+      if (atom.isMobXComputedValue) {
+        const Computed = mobxConstructor<ComputedTracker>(
+          atom,
+          'isMobXComputedValue',
+        );
+        if (Computed) return { Atom, Computed };
+      }
+      for (const observer of atom.observers_ ?? []) {
+        const Tracker = mobxConstructor<typeof Reaction>(
+          observer,
+          'isMobXReaction',
+        );
+        if (Tracker) return { Atom, Tracker };
+        const Computed = mobxConstructor<ComputedTracker>(
+          observer,
+          'isMobXComputedValue',
+        );
+        if (Computed) return { Atom, Computed };
+      }
+    }
+  }
+  return { Tracker: Reaction };
+}
+
+function trackGetter(runtime: GetterRuntime, read: () => void) {
+  if ('Computed' in runtime) {
+    const tracker = new runtime.Computed({
+      get: read,
+      keepAlive: true,
+      set() {
+        tracker.keepAlive_ = false;
+        tracker.suspend_();
+      },
+    });
+    try {
+      if (!Array.isArray(tracker.observing_)) unsupportedRuntime();
+      tracker.get();
+      return tracker.observing_.slice();
+    } finally {
+      // Dispose in a host action so pending unobservations are flushed.
+      tracker.set();
+    }
+  }
+  const tracker = new runtime.Tracker('DevTools getter probe', () => {});
+  try {
+    const probe = tracker as unknown as Dependencies;
+    if (!Array.isArray(probe.observing_)) unsupportedRuntime();
+    tracker.track(read);
+    return probe.observing_.slice();
+  } finally {
+    tracker.dispose();
+  }
+}
+
+const getterOverrides = new WeakMap<
+  Function,
+  {
+    host: object;
+    key: PropertyKey;
+    signal: OverrideSignal;
+    local?: IAtom;
+    value: unknown;
+  }
+>();
+
+/** Pin only this instance's getter result for its lifetime, including when
+ * toggled back. Dependencies are notification hints, never assignment targets.
+ * MobX cannot distinguish reads of the getter from direct source reads:
+ * on first edit, even source-only autoruns can rerun once. Later edits
+ * notify only consumers that subscribed to this specific override. */
+export function overrideGetterValue(
+  host: object,
+  key: PropertyKey,
+  descriptor: PropertyDescriptor,
+  value: unknown,
+) {
+  const getter = descriptor.get!;
+  const existing = getterOverrides.get(getter);
+  if (
+    existing?.host === host &&
+    existing.key === key &&
+    Object.hasOwn(host, key)
+  ) {
+    if (!Object.is(existing.value, value)) {
+      existing.value = value;
+      existing.signal.reportChanged();
+      existing.local?.reportChanged();
+    }
+    return;
+  }
+  const runtime = getterRuntime(host);
+  let failure: { error: unknown } | undefined;
+  const dependencies = trackGetter(runtime, () => {
+    try {
+      getter.call(host);
+    } catch (error) {
+      failure = { error };
+    }
+  });
+  if (failure) throw failure.error;
+  if (
+    !dependencies.length ||
+    dependencies.some(
+      (dep) => dep.observers_ !== null && !(dep.observers_ instanceof Set),
+    )
+  )
+    throw new Error('Read-only getter (no trackable MobX dependencies)');
+
+  const createSignal = (name: string) =>
+    runtime.Atom
+      ? new runtime.Atom(name)
+      : (createAtom(name) as unknown as OverrideSignal);
+  const bootstrap = createSignal('DevTools getter refresh');
+  bootstrap.observers_ = new Set();
+  for (const dep of dependencies)
+    for (const observer of dep.observers_ ?? [])
+      bootstrap.observers_.add(observer);
+
+  const override = {
+    host,
+    key,
+    signal: createSignal('DevTools getter override'),
+    local: runtime.Atom ? createAtom('DevTools getter row') : undefined,
+    value,
+  };
+  function readOverride(this: object) {
+    if (this !== host) return getter.call(this);
+    override.signal.reportObserved();
+    override.local?.reportObserved();
+    return override.value;
+  }
+  const original = Object.getOwnPropertyDescriptor(host, key);
+  try {
+    Object.defineProperty(host, key, {
+      get: readOverride,
+      enumerable: descriptor.enumerable,
+      configurable: true,
+    });
+    if (Object.getOwnPropertyDescriptor(host, key)?.get !== readOverride)
+      throw new Error('Read-only getter (override was rejected)');
+  } catch (error) {
+    // A proxy can apply the definition and then throw during verification.
+    // Roll back only if we can still identify our own descriptor.
+    try {
+      const current = Object.getOwnPropertyDescriptor(host, key);
+      if (
+        current?.get === readOverride &&
+        !current.set &&
+        current.configurable &&
+        current.enumerable === descriptor.enumerable
+      ) {
+        if (original) Object.defineProperty(host, key, original);
+        else Reflect.deleteProperty(host, key);
+      }
+    } catch {
+      // A proxy can also refuse inspection or rollback.
+    }
+    throw error;
+  }
+  if (runtime.Atom) getterRuntimes.set(host, runtime);
+  getterOverrides.set(readOverride, override);
+  // Separate, short-lived atom: subscribers to sibling getters must not
+  // remain subscribed to the override after the initial batched refresh.
+  bootstrap.reportChanged();
+  if (runtime.Atom) getterRows.get(host)?.reportChanged();
+}
+
 const overrides = new WeakMap<
   ComputedAtom,
   { signal: OverrideSignal; value: unknown }

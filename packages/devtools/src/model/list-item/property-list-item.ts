@@ -110,7 +110,12 @@ export class PropertyListItem extends ListItem<any> {
     }
 
     try {
-      return readPropertyValue(this.parent.data, this.property, observed);
+      return readPropertyValue(
+        this.parent.data,
+        this.property,
+        observed,
+        this.parent instanceof VMListItem,
+      );
     } catch {
       return INACCESSIBLE;
     }

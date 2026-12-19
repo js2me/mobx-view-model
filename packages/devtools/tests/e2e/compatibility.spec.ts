@@ -169,3 +169,23 @@ for (const core of ['8.0', '8']) {
     });
   }
 }
+
+for (const runtime of ['shared', 'isolated']) {
+  test(`standalone pins a plain getter on core 9 (${runtime})`, async ({
+    page,
+  }) => {
+    await page.goto(`/compatibility.html?core=9&runtime=${runtime}&getter`);
+    const row = page.locator('[data-depth]').filter({
+      has: page.getByText('isLoading', { exact: true }),
+    });
+    await expect(page.locator('output')).toHaveText('[false,false]');
+    for (const flag of [true, false, true]) {
+      await row.hover();
+      await row.getByTitle('Toggle', { exact: true }).click();
+      await expect(page.locator('output')).toHaveText(
+        JSON.stringify([flag, false]),
+      );
+      await expect(row.getByText(String(flag), { exact: true })).toBeVisible();
+    }
+  });
+}
