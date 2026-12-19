@@ -137,3 +137,42 @@ it.each(['mobx', 'mobx-v7'])(
     expect(host.getObserverTree(vm.list).observers).toBeUndefined();
   },
 );
+
+it.each(['mobx', 'mobx-v7'])(
+  'discovers isolated %s from an observable array on a plain VM',
+  (name) => {
+    const host = createIsolatedHost(name);
+    class Model {
+      id = 'model';
+      list = host.observable([1]);
+      get doubled() {
+        return this.list[0] * 2;
+      }
+    }
+    const vm = new Model();
+    const seen: number[] = [];
+    const stop = host.autorun(() => {
+      seen.push(vm.doubled);
+    });
+    const store = {
+      viewModels: new Map([[vm.id, vm]]),
+      getIds: () => [vm.id],
+      get: () => vm,
+    };
+    const release = registerDevtoolsSource({ store });
+    const session = new DevtoolsSession();
+    const doubled = () =>
+      session.read().rows.find((row) => row.label === 'doubled')?.value;
+    try {
+      expect(doubled()).toBe('2');
+      vm.list[0] = 7;
+      expect(seen).toEqual([2, 14]);
+      expect(doubled()).toBe('14');
+    } finally {
+      session.destroy();
+      release();
+      stop();
+    }
+    expect(host.getObserverTree(vm.list).observers).toBeUndefined();
+  },
+);

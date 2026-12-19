@@ -359,9 +359,21 @@ function isPlainGetter(host: object, key: string) {
   return false;
 }
 
-function getterAdministration(value: object) {
+function getterRuntimeSource(
+  value: object,
+): { anchor: object; atoms: Iterable<MobxAtom> } | undefined {
+  if (Array.isArray(value)) {
+    // A standalone array has one atom for both reads and observers.
+    const atom = foreignArrayAtom(value);
+    if (atom) return { anchor: atom, atoms: [atom] };
+    return;
+  }
   const admin = findMobxAdministration(value);
-  if (admin) return admin;
+  if (admin) {
+    if (admin.keysAtom_)
+      return { anchor: admin.keysAtom_, atoms: admin.values_.values() };
+    return;
+  }
   // Some pre-minified distributions rename all private tracking fields.
   // Do not mix their dependency layout with the inspector's Reaction.
   for (const symbol of Object.getOwnPropertySymbols(value)) {
@@ -373,15 +385,15 @@ function getterAdministration(value: object) {
 
 // A plain getter has no atom of its own. Only use the VM and its immediate
 // data fields to locate a compatible runtime. Never evaluate sibling getters.
-function* getterAdministrations(host: object) {
-  const own = getterAdministration(host);
+function* getterRuntimeSources(host: object) {
+  const own = getterRuntimeSource(host);
   if (own) yield own;
   for (const key of Object.keys(host)) {
     try {
       const value = Object.getOwnPropertyDescriptor(host, key)?.value;
-      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-      const admin = getterAdministration(value);
-      if (admin) yield admin;
+      if (!value || typeof value !== 'object') continue;
+      const source = getterRuntimeSource(value);
+      if (source) yield source;
     } catch (error) {
       if (error instanceof UnsupportedRuntimeError) throw error;
       // An opaque sibling can forbid metadata access (e.g. ownKeys).
@@ -411,12 +423,8 @@ const getterRuntimes = new WeakMap<object, GetterRuntime>();
 function getterRuntime(host: object): GetterRuntime {
   const cached = getterRuntimes.get(host);
   if (cached) return cached;
-  for (const admin of getterAdministrations(host)) {
-    if (!admin.keysAtom_) continue;
-    const Atom = mobxConstructor<HostAtomConstructor>(
-      admin.keysAtom_,
-      'isMobXAtom',
-    );
+  for (const { anchor, atoms } of getterRuntimeSources(host)) {
+    const Atom = mobxConstructor<HostAtomConstructor>(anchor, 'isMobXAtom');
     if (!Atom) continue;
     if (canTrackNatively(Atom)) {
       const runtime = { Tracker: Reaction };
@@ -428,7 +436,7 @@ function getterRuntime(host: object): GetterRuntime {
     // Prefer a Reaction for synchronous array updates. A computed-only
     // host needs to defer re-tracking until invalidation has finished.
     let Computed: ComputedTracker | undefined;
-    for (const atom of admin.values_.values()) {
+    for (const atom of atoms) {
       if (atom.isMobXComputedValue)
         Computed ??= mobxConstructor<ComputedTracker>(
           atom,
