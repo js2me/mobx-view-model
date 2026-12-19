@@ -117,6 +117,37 @@ function isLiveOwner(value: object) {
   );
 }
 
+// A plain getter can allocate a new observable or class inside each result.
+// Verify the same child is reachable through a fresh read before mutating it.
+function verifyLiveChild(child: PropertyListItem) {
+  const path: string[] = [];
+  let current = child;
+  while (current.parentListItem instanceof PropertyListItem) {
+    if (current.collectionEntryKind || current.property == null) return;
+    path.unshift(current.property);
+    current = current.parentListItem;
+    if (current.collectionEntryKind || current.property == null) return;
+    const host = current.parentListItem.data;
+    const key = current.property;
+    const mode = propertyWriteMode(
+      host,
+      key,
+      current.parentListItem instanceof VMListItem,
+    );
+    if (mode === 'computed' || mode === 'observable') return;
+    if (mode === 'assign') continue;
+    let value = Reflect.get(host, key);
+    for (const part of path) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, part);
+      if (!descriptor || !('value' in descriptor))
+        throw new Error('Read-only getter snapshot');
+      value = descriptor.value;
+    }
+    if (value !== child.data) throw new Error('Read-only getter snapshot');
+    return;
+  }
+}
+
 function snapshotTarget(
   host: object,
   key: string,
@@ -180,7 +211,10 @@ export function resolveComputedProducerForEdit(
       if (Reflect.get(host, key) === current.data) return null;
       throw new Error('Read-only getter snapshot');
     }
-    if (live) return null;
+    if (live) {
+      if (mode === 'assign') verifyLiveChild(current);
+      return null;
+    }
     if (typeof mode === 'object' || mode === 'computed') {
       return snapshotTarget(host, key, mode, current.data, segments, parsed);
     }

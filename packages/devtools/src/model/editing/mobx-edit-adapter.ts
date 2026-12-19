@@ -526,16 +526,15 @@ function invertBoolean(value: unknown) {
   return !value;
 }
 
-const getterOverrides = new WeakMap<
-  Function,
-  {
-    host: object;
-    key: PropertyKey;
-    signal: OverrideSignal;
-    local?: IAtom;
-    value: unknown;
-  }
->();
+type GetterOverride = {
+  host: object;
+  key: PropertyKey;
+  signal: OverrideSignal;
+  local?: IAtom;
+  value: unknown;
+};
+const getterOverrides = new WeakMap<Function, GetterOverride>();
+const overrideBySignal = new WeakMap<MobxAtom, GetterOverride>();
 
 export function overrideGetterValue(
   host: object,
@@ -575,15 +574,20 @@ export function prepareGetterEdit(
   const { value, dependencies } = readTrackedGetter(runtime, host, key);
   return {
     value,
-    // A stable alias can expose an observable.ref. Refresh only the atoms
-    // that actually hold this object, never write to a getter dependency.
+    // A stable alias can expose an observable.ref or another pinned getter.
+    // Notify only dependencies holding the edited object.
     notifyOwner() {
-      for (const dep of dependencies)
-        if (
+      for (const dep of dependencies) {
+        const owner = overrideBySignal.get(dep);
+        if (owner && owner.value === value) {
+          owner.signal.reportChanged();
+          owner.local?.reportChanged();
+        } else if (
           dep.isMobXObservableValue &&
           Object.getOwnPropertyDescriptor(dep, 'value_')?.value === value
         )
           dep.reportChanged?.();
+      }
     },
     set(next: unknown) {
       installGetterOverride(host, key, descriptor, next, runtime, dependencies);
@@ -673,6 +677,7 @@ function installGetterOverride(
     throw error;
   }
   getterOverrides.set(readOverride, override);
+  overrideBySignal.set(override.signal, override);
   // Separate, short-lived atom: subscribers to sibling getters must not
   // remain subscribed to the override after the initial batched refresh.
   bootstrap.reportChanged();

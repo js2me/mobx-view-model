@@ -549,3 +549,90 @@ it.each(['store', 'extras'])(
     expect(state.seed).toBe(2);
   },
 );
+
+it.each(['shared', 'mobx', 'mobx-v7'])(
+  'refreshes consumers of a pinned snapshot through an alias (%s)',
+  (name) => {
+    const host =
+      name === 'shared' ? loadMobx('mobx') : createIsolatedHost(name);
+    class Model {
+      id = 'model';
+      state = host.observable({ n: 1 });
+      get snapshot() {
+        return { amount: this.state.n };
+      }
+      get alias() {
+        return this.snapshot;
+      }
+      get doubled() {
+        return this.alias.amount * 2;
+      }
+    }
+    const vm = new Model();
+    const seen: number[] = [];
+    cleanup.push(
+      host.autorun(() => {
+        seen.push(vm.doubled);
+      }),
+    );
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'edit');
+    view = perform(view, 'snapshot', 'apply', '{"amount":2}');
+    expect(row(view, 'doubled').value).toBe('4');
+    view = perform(view, 'alias', 'expand');
+    for (const amount of [7, 9]) {
+      view = perform(view, 'amount', 'edit');
+      view = perform(view, 'amount', 'apply', String(amount));
+      expect(view.notifications).toEqual([]);
+      expect(vm.doubled).toBe(amount * 2);
+      expect(seen.at(-1)).toBe(amount * 2);
+      expect(row(view, 'doubled').value).toBe(String(amount * 2));
+      expect(row(view, 'amount').value).toBe(String(amount));
+    }
+    expect(Object.hasOwn(vm, 'alias')).toBe(false);
+    expect(vm.state.n).toBe(1);
+  },
+);
+
+it.each(['object', 'array', 'class', 'shared'])(
+  'checks the identity of a live child in a fresh snapshot (%s)',
+  (kind) => {
+    class Child {
+      constructor(public amount: number) {}
+    }
+    const shared = observable({ amount: 1 });
+    const vm = {
+      id: 'model',
+      state: observable({ n: 1 }),
+      get snapshot() {
+        const n = this.state.n;
+        const child =
+          kind === 'shared'
+            ? shared
+            : kind === 'class'
+              ? new Child(n)
+              : kind === 'array'
+                ? observable.array([n])
+                : observable({ amount: n });
+        return { child };
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, 'child', 'expand');
+    const key = kind === 'array' ? '0' : 'amount';
+    view = perform(view, key, 'edit');
+    view = perform(view, key, 'apply', '7');
+    if (kind === 'shared') {
+      expect(view.notifications).toEqual([]);
+      expect(vm.snapshot.child).toBe(shared);
+      expect(shared.amount).toBe(7);
+      expect(row(view, key).value).toBe('7');
+    } else {
+      expect(view.notifications.join()).toContain('Read-only getter');
+      expect(row(view, key).editor?.content).toBe('7');
+      expect(Reflect.get(vm.snapshot.child, key)).toBe(1);
+    }
+    expect(vm.state.n).toBe(1);
+  },
+);
