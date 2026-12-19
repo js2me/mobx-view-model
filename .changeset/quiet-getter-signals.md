@@ -2,4 +2,4 @@
 "mobx-view-model-devtools": patch
 ---
 
-Allow the shared inspector to pin reactive getter values on individual view models and report unsupported getter edits as read-only.
+Support per-instance edits to reactive ViewModel getters. Notify observers on repeated edits to plain object and array snapshots, preserve shared references, and report unsupported snapshot edits.

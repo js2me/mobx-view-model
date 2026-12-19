@@ -289,3 +289,154 @@ it('rejects and rolls back a proxy reading through the raw target', async () => 
   );
   ui.expectApp(true);
 });
+
+describe('editing VM values', () => {
+  class Values {
+    count = 1;
+    text = 'old';
+    constructor() {
+      makeObservable(this, {
+        count: observable,
+        text: observable,
+        total: computed,
+        label: computed,
+      });
+    }
+    get total() {
+      return this.count * 2;
+    }
+    get label() {
+      return this.text.toUpperCase();
+    }
+    get number() {
+      return this.count + 1;
+    }
+    get title() {
+      return `${this.text}!`;
+    }
+    get snapshot() {
+      return { entries: [{ amount: this.count, keep: this.text }] };
+    }
+  }
+
+  it.each(['count', 'text', 'total', 'label', 'number', 'title'] as const)(
+    'updates the application and %s row on Enter and Apply',
+    async (key) => {
+      const model = new Values();
+      const seen: unknown[] = [];
+      const stop = autorun(() => {
+        seen.push(model[key]);
+      });
+      try {
+        const ui = inspect(model, [key], () => model[key]);
+        const values =
+          typeof model[key] === 'number' ? [7, 9] : ['first', 'second'];
+        for (const [index, value] of values.entries()) {
+          const input = JSON.stringify(value);
+          await ui.edit(input, index ? 'Apply' : 'Enter');
+          expect(model[key]).toBe(value);
+          expect(seen.at(-1)).toBe(value);
+          ui.expectApp(value);
+          expect(ui.row.getByText(input)).toBeInTheDocument();
+          expect(ui.notifications).toEqual([]);
+        }
+        if (key !== 'count') expect(model.count).toBe(1);
+        if (key !== 'text') expect(model.text).toBe('old');
+      } finally {
+        stop();
+      }
+    },
+  );
+
+  it('copies a fresh getter snapshot and publishes each nested change', async () => {
+    const model = new Values();
+    const seen: number[] = [];
+    const stop = autorun(() => {
+      seen.push(model.snapshot.entries[0].amount);
+    });
+    try {
+      const ui = inspect(
+        model,
+        ['snapshot', 'entries', '0', 'amount'],
+        () => model.snapshot,
+      );
+      const original = model.snapshot;
+      await ui.edit('4');
+      const first = model.snapshot;
+      await ui.edit('6', 'Apply');
+      expect(seen).toEqual([1, 4, 6]);
+      expect(original.entries[0].amount).toBe(1);
+      expect(first.entries[0].amount).toBe(4);
+      expect(model.count).toBe(1);
+      ui.expectApp({ entries: [{ amount: 6, keep: 'old' }] });
+      expect(ui.row.getByText('6')).toBeInTheDocument();
+      expect(ui.notifications).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(['shared', 'alias', 'writable'] as const)(
+    'keeps stable %s references',
+    async (key) => {
+      const shared = { count: 1 };
+      const setter = vi.fn();
+      class Owner {
+        source = shared;
+        constructor() {
+          makeObservable(this, { source: observable.ref });
+        }
+        get shared() {
+          return shared;
+        }
+        get alias() {
+          return this.source;
+        }
+        get writable() {
+          return shared;
+        }
+        set writable(value) {
+          setter(value);
+        }
+      }
+      const model = new Owner();
+      const ui = inspect(model, [key, 'count'], () => model[key].count);
+      await ui.edit('8');
+      expect(model[key]).toBe(shared);
+      expect(shared.count).toBe(8);
+      expect(Object.hasOwn(model, key)).toBe(false);
+      expect(setter).not.toHaveBeenCalled();
+      expect(ui.notifications).toEqual([]);
+      if (key === 'alias') ui.expectApp(8);
+    },
+  );
+
+  it.each([
+    ['snapshot', 'count'],
+    ['nested', 'snapshot', 'count'],
+    ['writable', 'count'],
+  ])('rejects a temporary result under %s', async (...path) => {
+    const source = observable({ count: 1 });
+    const model = {
+      get snapshot() {
+        return { count: 1 };
+      },
+      nested: {
+        get snapshot() {
+          return { count: source.count };
+        },
+      },
+      get writable() {
+        return { count: source.count };
+      },
+      set writable(value) {
+        source.count = value.count;
+      },
+    };
+    const ui = inspect(model, path, () => source.count);
+    await ui.edit('8');
+    expect(ui.notifications[0].title).toContain('Read-only getter');
+    expect(ui.row.getByRole('textbox')).toHaveValue('8');
+    expect(source.count).toBe(1);
+  });
+});

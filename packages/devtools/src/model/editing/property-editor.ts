@@ -371,19 +371,26 @@ export class PropertyEditor {
       parsed,
     );
 
-    if (producerTarget) {
-      const result = setPropertyValue(
-        producerTarget.host,
-        producerTarget.key,
-        producerTarget.value,
-      );
-
-      if (!result.ok) return result;
-      for (const { entry, value } of producerTarget.identityUpdates ?? [])
-        entry.rebind(value);
+    if (producerTarget && 'notifyOwner' in producerTarget) {
+      const result = this.applyDirectEdit(parsed, toggle);
+      if (result.ok) producerTarget.notifyOwner();
       return result;
     }
+    if (!producerTarget) return this.applyDirectEdit(parsed, toggle);
 
+    const { host, key, value, setGetter } = producerTarget;
+    if (setGetter) setGetter(value);
+    else {
+      const result = setPropertyValue(host, key, value);
+      if (!result.ok) return result;
+    }
+    for (const { entry, value } of producerTarget.identityUpdates ?? [])
+      entry.rebind(value);
+    return { ok: true, notifies: true };
+  }
+
+  private applyDirectEdit(parsed: unknown, toggle: boolean) {
+    const h = this.host;
     if (h.collectionEntryKind === 'map') {
       const key = h.mapEntryKey;
 

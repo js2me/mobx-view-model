@@ -7,17 +7,20 @@ import {
 import { detectPropertyValueType } from '../inspection/detect-property-value-type';
 import type { MapLike, SetLike } from '../inspection/mobx-collection';
 import { PropertyListItem } from '../list-item/property-list-item';
+import { VMListItem } from '../list-item/vm-list-item';
 import {
   hasMobxObject,
-  isMobxComputedProperty,
   isObservableArrayOwner,
+  prepareGetterEdit,
 } from './mobx-edit-adapter';
 import type { SetEntryIdentity } from './set-entry-identity';
+import { propertyWriteMode } from './set-property-value';
 
 export type ComputedProducerTarget = {
   host: object;
   key: string;
   value: unknown;
+  setGetter?: (value: unknown) => void;
   identityUpdates?: SetEntryUpdate[];
 };
 
@@ -82,51 +85,75 @@ function applyNestedEdit(
     return new Set(values);
   }
   const head = segment.key;
+  if (!value || typeof value !== 'object' || isLiveOwner(value))
+    throw new Error('Snapshot changed while editing');
+  const descriptor = Object.getOwnPropertyDescriptor(value, head);
+  if (!descriptor || !('value' in descriptor))
+    throw new Error('Cannot edit a missing property or accessor in a snapshot');
 
-  if (Array.isArray(value)) {
-    // slice preserves sparse entries; copying enumerable properties keeps
-    // custom keys (including an empty key) when editing another array member.
-    const next = Object.assign(value.slice(), value);
-    const nextValue = applyNestedEdit(
-      Reflect.get(value, head),
-      rest,
-      parsed,
-      updates,
-    );
-    if (!Reflect.set(next, head, nextValue)) {
-      throw new Error(`Cannot update array property "${head}"`);
-    }
-    return next;
-  }
+  // Copy only the path. Preserve sparse arrays, custom keys and sibling
+  // accessors without invoking getters or inherited setters.
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  descriptors[head].value = applyNestedEdit(
+    descriptor.value,
+    rest,
+    parsed,
+    updates,
+  );
+  const copy = Array.isArray(value)
+    ? []
+    : Object.create(Object.getPrototypeOf(value));
+  return Object.defineProperties(copy, descriptors);
+}
 
-  if (value !== null && typeof value === 'object') {
-    return {
-      ...(value as Record<string, unknown>),
-      [head]: applyNestedEdit(
-        (value as Record<string, unknown>)[head],
-        rest,
-        parsed,
-        updates,
-      ),
-    };
-  }
+function isLiveOwner(value: object) {
+  return (
+    hasMobxObject(value) ||
+    isObservableArrayOwner(value) ||
+    isMobxObservableMap(value) ||
+    isMobxObservableSet(value) ||
+    (detectPropertyValueType(value) === 'instance' &&
+      getCollectionKind(value) == null)
+  );
+}
 
-  if (rest.length === 0) {
-    return parsed;
-  }
-
-  return value;
+function snapshotTarget(
+  host: object,
+  key: string,
+  mode: PropertyDescriptor | 'computed',
+  displayed: unknown,
+  segments: EditSegment[],
+  parsed: unknown,
+) {
+  const getter =
+    typeof mode === 'object' ? prepareGetterEdit(host, key, mode) : undefined;
+  // A stable alias owns no snapshot. A pinned value also has stable
+  // identity, but must be replaced to notify the override's observers.
+  if (getter?.notifyOwner && getter.value === displayed)
+    return { notifyOwner: getter.notifyOwner };
+  const rootValue = getter
+    ? getter.value
+    : untracked(() => Reflect.get(host, key));
+  const updates: SetEntryUpdate[] = [];
+  const value = applyNestedEdit(rootValue, segments, parsed, updates);
+  return {
+    host,
+    key,
+    value,
+    ...(getter && { setGetter: getter.set }),
+    ...(updates.length ? { identityUpdates: updates } : {}),
+  };
 }
 
 /**
- * Pin the nearest plain computed snapshot on the edited path. Observable
+ * Pin the nearest plain computed or VM getter snapshot on the edited path. Observable
  * values are edited in place, retaining their owner's dependencies. If that
  * owner later creates a new value, its normal recomputation remains authoritative.
  */
 export function resolveComputedProducerForEdit(
   item: PropertyListItem,
   parsed: unknown,
-): ComputedProducerTarget | null {
+): ComputedProducerTarget | { notifyOwner: () => void } | null {
   if (item.property == null) {
     return null;
   }
@@ -135,35 +162,27 @@ export function resolveComputedProducerForEdit(
   let current = item.parentListItem;
 
   while (current instanceof PropertyListItem && current.property != null) {
-    if (
-      hasMobxObject(current.data) ||
-      isObservableArrayOwner(current.data) ||
-      isMobxObservableMap(current.data) ||
-      isMobxObservableSet(current.data)
-    ) {
-      return null;
-    }
-
-    // Class instances have methods and potentially private state. They are
-    // shared owners, not plain snapshots that can be copied into an override.
-    if (
-      detectPropertyValueType(current.data) === 'instance' &&
-      getCollectionKind(current.data) == null
-    )
-      return null;
-
     const host = current.parentListItem.data;
     const key = current.property;
-    if (isMobxComputedProperty(host, key)) {
-      const rootValue = untracked(() => Reflect.get(host, key));
-      const updates: SetEntryUpdate[] = [];
-      const value = applyNestedEdit(rootValue, segments, parsed, updates);
-      return {
-        host,
-        key,
-        value,
-        ...(updates.length ? { identityUpdates: updates } : {}),
-      };
+    const mode = current.collectionEntryKind
+      ? 'assign'
+      : propertyWriteMode(
+          host,
+          key,
+          current.parentListItem instanceof VMListItem,
+        );
+    const live = isLiveOwner(current.data);
+    if (
+      mode === 'readonly' ||
+      mode === 'setter' ||
+      (live && typeof mode === 'object')
+    ) {
+      if (Reflect.get(host, key) === current.data) return null;
+      throw new Error('Read-only getter snapshot');
+    }
+    if (live) return null;
+    if (typeof mode === 'object' || mode === 'computed') {
+      return snapshotTarget(host, key, mode, current.data, segments, parsed);
     }
 
     // An observable field (including observable.ref) owns the value below it.

@@ -529,11 +529,6 @@ const getterOverrides = new WeakMap<
   }
 >();
 
-/** Pin only this instance's getter result for its lifetime, including when
- * toggled back. Dependencies are notification hints, never assignment targets.
- * MobX cannot distinguish reads of the getter from direct source reads:
- * on first edit, even source-only autoruns can rerun once. Later edits
- * notify only consumers that subscribed to this specific override. */
 export function overrideGetterValue(
   host: object,
   key: PropertyKey,
@@ -541,29 +536,67 @@ export function overrideGetterValue(
   value: unknown,
   toggle: boolean,
 ) {
-  const getter = descriptor.get!;
-  const existing = getterOverrides.get(getter);
+  const edit = prepareGetterEdit(host, key, descriptor);
+  edit.set(toggle ? invertBoolean(edit.value) : value);
+}
+
+// A nested edit needs both the current snapshot and its dependencies.
+// Use one tracked read so the two cannot come from different snapshots.
+export function prepareGetterEdit(
+  host: object,
+  key: PropertyKey,
+  descriptor: PropertyDescriptor,
+) {
+  const existing = getterOverrides.get(descriptor.get!);
   if (
     existing?.host === host &&
     existing.key === key &&
     Object.hasOwn(host, key)
   ) {
-    if (toggle) value = invertBoolean(existing.value);
-    if (!Object.is(existing.value, value)) {
-      existing.value = value;
-      existing.signal.reportChanged();
-      existing.local?.reportChanged();
-    }
-    return;
+    return {
+      value: existing.value,
+      set(value: unknown) {
+        if (Object.is(existing.value, value)) return;
+        existing.value = value;
+        existing.signal.reportChanged();
+        existing.local?.reportChanged();
+      },
+    };
   }
   const runtime = getterRuntime(host);
-  const { value: current, dependencies } = readTrackedGetter(
-    runtime,
-    host,
-    key,
-  );
-  // Invert the live probe result even if the cached row missed a change.
-  if (toggle) value = invertBoolean(current);
+  const { value, dependencies } = readTrackedGetter(runtime, host, key);
+  return {
+    value,
+    // A stable alias can expose an observable.ref. Refresh only the atoms
+    // that actually hold this object, never write to a getter dependency.
+    notifyOwner() {
+      for (const dep of dependencies)
+        if (
+          dep.isMobXObservableValue &&
+          Object.getOwnPropertyDescriptor(dep, 'value_')?.value === value
+        )
+          dep.reportChanged?.();
+    },
+    set(next: unknown) {
+      installGetterOverride(host, key, descriptor, next, runtime, dependencies);
+    },
+  };
+}
+
+/** Pin only this instance's getter result for its lifetime, including when
+ * toggled back. Dependencies are notification hints, never assignment targets.
+ * MobX cannot distinguish reads of the getter from direct source reads:
+ * on first edit, even source-only autoruns can rerun once. Later edits
+ * notify only consumers that subscribed to this specific override. */
+function installGetterOverride(
+  host: object,
+  key: PropertyKey,
+  descriptor: PropertyDescriptor,
+  value: unknown,
+  runtime: GetterRuntime,
+  dependencies: MobxAtom[],
+) {
+  const getter = descriptor.get!;
   if (
     !dependencies.length ||
     dependencies.some(

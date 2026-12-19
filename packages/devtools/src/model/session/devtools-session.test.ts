@@ -2,7 +2,7 @@
 import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPubSub } from 'yummies/complex';
-import { createIsolatedHost } from '../../../tests/ui/mobx-test-host';
+import { createIsolatedHost, loadMobx } from '../../../tests/ui/mobx-test-host';
 import {
   DevtoolsSession,
   type DevtoolsSource,
@@ -459,5 +459,93 @@ it.each(['mobx', 'mobx-v7'])(
       vm.state.busy = false;
     });
     expect(value()).toBe('false');
+  },
+);
+
+it.each([
+  ['shared', 'mobx'],
+  ['isolated', 'mobx'],
+  ['isolated', 'mobx-v7'],
+])(
+  'publishes nested edits after replacing getter values on %s %s',
+  (runtime, name) => {
+    const host =
+      runtime === 'shared' ? loadMobx(name) : createIsolatedHost(name);
+    class Model {
+      id = 'model';
+      state = host.observable({ seed: 1 });
+      get details() {
+        return { count: this.state.seed };
+      }
+      get list() {
+        return [String(this.state.seed)];
+      }
+    }
+    const vm = new Model();
+    const seen: string[] = [];
+    cleanup.push(
+      host.autorun(() => {
+        seen.push(`${vm.details.count}/${vm.list[0]}`);
+      }),
+    );
+    connect({ store: store(vm) });
+    let view = session.read();
+    function edit(key: string, input: string, expected: string) {
+      view = perform(view, key, 'edit');
+      expect(row(view, key).editor).toBeDefined();
+      view = perform(view, key, 'apply', input);
+      expect(view.notifications).toEqual([]);
+      expect(row(view, key).editor).toBeUndefined();
+      expect(`${vm.details.count}/${vm.list[0]}`).toBe(expected);
+      expect(seen.at(-1)).toBe(expected);
+      if (key === 'count' || key === '0')
+        expect(row(view, key).value).toBe(input);
+    }
+    edit('details', '{"count":2}', '2/1');
+    view = perform(view, 'details', 'expand');
+    const details = vm.details;
+    edit('count', '3', '3/1');
+    edit('count', '4', '4/1');
+    expect(details.count).toBe(2);
+    edit('list', '["a"]', '4/a');
+    view = perform(view, 'list', 'expand');
+    const list = vm.list;
+    edit('0', '"b"', '4/b');
+    edit('0', '"c"', '4/c');
+    expect(list).toEqual(['a']);
+    expect(vm.state.seed).toBe(1);
+  },
+);
+
+it.each(['store', 'extras'])(
+  'edits only stable objects exposed by %s getters',
+  (kind) => {
+    const shared = { amount: 1 };
+    const state = observable({ seed: 2 });
+    const target = {
+      get stable() {
+        return shared;
+      },
+      get temporary() {
+        return { number: state.seed };
+      },
+    };
+    const source = store({ id: 'model' });
+    if (kind === 'store')
+      Object.defineProperties(source, Object.getOwnPropertyDescriptors(target));
+    connect({ store: source, extras: kind === 'extras' ? target : undefined });
+    let view = session.read();
+    if (kind === 'store') view = perform(view, 'Store data', 'expand');
+    view = perform(view, 'stable', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '3');
+    expect(view.notifications).toEqual([]);
+    expect(shared.amount).toBe(3);
+    view = perform(view, 'temporary', 'expand');
+    view = perform(view, 'number', 'edit');
+    view = perform(view, 'number', 'apply', '4');
+    expect(view.notifications.join()).toContain('Read-only getter');
+    expect(row(view, 'number').editor?.content).toBe('4');
+    expect(state.seed).toBe(2);
   },
 );

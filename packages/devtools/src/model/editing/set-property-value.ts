@@ -47,7 +47,8 @@ export function propertyWriteMode(host: object, key: PropertyKey, vm: boolean) {
   ) {
     const descriptor = Object.getOwnPropertyDescriptor(owner, key);
     if (!descriptor) continue;
-    if ('value' in descriptor || descriptor.set) return 'assign';
+    if ('value' in descriptor) return 'assign';
+    if (descriptor.set) return 'setter';
     if (
       !vm ||
       !descriptor.get ||
@@ -83,7 +84,7 @@ export function setPropertyValue(
         throw new Error(`Cannot update property "${String(key)}"`);
       }
     });
-    return { ok: true, notifies: mode !== 'assign' };
+    return { ok: true, notifies: mode !== 'assign' && mode !== 'setter' };
   } catch (error) {
     return {
       ok: false,

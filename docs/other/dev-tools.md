@@ -61,7 +61,11 @@ DevTools can override a plain getter only on the ViewModel itself and only if it
 When DevTools refreshes views after the first override, autoruns that read the same observables may run again even if the source values haven't changed.
 :::
 
-Editing a field inside a plain snapshot can pin a copy on the nearest computed property. If a computed returns an observable object or a class instance, editing its fields changes the shared object in place. The getter can still return another object later.
+Use **Edit** and press **Enter** or click **Apply**. Enter strings in quotes and use JSON for objects and arrays.
+
+Editing a field in a fresh plain object or array pins a copy on the nearest computed property or supported ViewModel getter. Further edits replace the pinned value and notify observers, even after you replaced the whole object or array. The original inputs stay unchanged. If DevTools cannot pin a temporary snapshot, it reports an error and keeps your draft open.
+
+Nested edits on shared observable objects and class instances apply in place. Plain getters that return the same object also keep that reference.
 
 ## Chrome DevTools extension
 
