@@ -329,3 +329,75 @@ test('releases subscriptions even if the side panel misses its unload events', a
   await expect.poll(() => reopened.value('currency')).toBe('"USD"');
   await expect(app.locator('body')).toHaveAttribute('data-observing', 'true');
 });
+
+for (const client of ['side panel', 'DevTools']) {
+  test.describe(`production MobX 6 in the ${client}`, () => {
+    test.use({ autoDevTools: client === 'DevTools' });
+
+    for (const kind of ['getter', 'computed']) {
+      test(`pins inherited setterless ${kind} values independently`, async ({
+        context,
+      }) => {
+        const app = context.pages()[0];
+        await app.goto(
+          `${url}loading/dist/index.html${kind === 'computed' ? '?computed' : ''}`,
+        );
+        const output = app.locator('output');
+        await expect(output).toHaveText('[1,false,false,false,true]');
+        const inspector =
+          client === 'DevTools'
+            ? await openPanel(await context.newCDPSession(app))
+            : await openSidePanel(app);
+
+        async function check(
+          source: boolean,
+          loading: boolean,
+          isLoading: boolean,
+          ready: boolean,
+        ) {
+          await expect
+            .poll(async () => {
+              const notice = await inspector.text('.notice');
+              if (notice?.includes('Cannot update property'))
+                throw new Error(notice);
+              return {
+                output: await output.textContent(),
+                rows: await Promise.all(
+                  ['count', 'loading', 'isLoading', 'isPageReady'].map(
+                    inspector.value,
+                  ),
+                ),
+              };
+            })
+            .toEqual({
+              output: JSON.stringify([7, source, loading, isLoading, ready]),
+              rows: [7, loading, isLoading, ready].map(String),
+            });
+        }
+
+        await inspector.submit('count', '7');
+        await check(false, false, false, true);
+        await app.getByRole('button').click();
+        await check(true, true, true, false);
+
+        await inspector.action('loading', 'Toggle');
+        await check(true, false, false, true);
+        await inspector.action('isLoading', 'Toggle');
+        await check(true, false, true, false);
+        await inspector.action('isPageReady', 'Toggle');
+        await check(true, false, true, true);
+
+        await inspector.action('loading', 'Toggle');
+        await check(true, true, true, true);
+        await inspector.action('isLoading', 'Toggle');
+        await check(true, true, false, true);
+        await inspector.action('isPageReady', 'Toggle');
+        await check(true, true, false, false);
+
+        // Changing the source again must not remove any pinned override.
+        await app.getByRole('button').click();
+        await check(false, true, false, false);
+      });
+    }
+  });
+}
