@@ -1,6 +1,7 @@
 import { untracked } from 'mobx';
 import {
   getCollectionKind,
+  getSetValueAt,
   isMobxObservableMap,
   isMobxObservableSet,
 } from '../inspection/collection-like';
@@ -12,6 +13,7 @@ import {
   hasMobxObject,
   isObservableArrayOwner,
   prepareGetterEdit,
+  propertyWriteNotifies,
 } from './mobx-edit-adapter';
 import type { SetEntryIdentity } from './set-entry-identity';
 import { propertyWriteMode } from './set-property-value';
@@ -87,6 +89,9 @@ function applyNestedEdit(
   const head = segment.key;
   if (!value || typeof value !== 'object' || isLiveOwner(value))
     throw new Error('Snapshot changed while editing');
+  // Copying descriptors cannot initialize private fields of array subclasses.
+  if (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype)
+    throw new Error('Cannot safely copy a custom array snapshot');
   const descriptor = Object.getOwnPropertyDescriptor(value, head);
   if (!descriptor || !('value' in descriptor))
     throw new Error('Cannot edit a missing property or accessor in a snapshot');
@@ -101,7 +106,7 @@ function applyNestedEdit(
     updates,
   );
   const copy = Array.isArray(value)
-    ? Object.setPrototypeOf([], Object.getPrototypeOf(value))
+    ? []
     : Object.create(Object.getPrototypeOf(value));
   return Object.defineProperties(copy, descriptors);
 }
@@ -117,57 +122,25 @@ function isLiveOwner(value: object) {
   );
 }
 
-// A plain getter can allocate a new observable or class inside each result.
-// Verify the same child is reachable through a fresh read before mutating it.
-function verifyLiveChild(child: PropertyListItem) {
-  const path: EditSegment[] = [];
-  let current = child;
-  while (current.parentListItem instanceof PropertyListItem) {
-    const parent = current.parentListItem;
-    const container = parent.data;
-    // Observable collections own their entries. Check the collection itself
-    // against the fresh getter result, including for observable array indices.
-    if (
-      current.collectionEntryKind
-        ? isMobxObservableMap(container) || isMobxObservableSet(container)
-        : Array.isArray(container) && isObservableArrayOwner(container)
-    ) {
-      child = parent;
-      path.length = 0;
-    } else {
-      path.unshift(editSegment(current));
-    }
-    current = parent;
-    if (current.collectionEntryKind) continue;
-    if (current.property == null) return;
-    const host = current.parentListItem.data;
-    const key = current.property;
-    const mode = propertyWriteMode(
-      host,
-      key,
-      current.parentListItem instanceof VMListItem,
-    );
-    if (mode === 'observable' && Array.isArray(host)) continue;
-    if (mode === 'computed' || mode === 'observable') return;
-    if (mode === 'assign') continue;
-    let value = Reflect.get(host, key);
-    for (const part of path) {
-      if (part.kind === 'map') {
-        value = Map.prototype.get.call(value, part.key);
-        continue;
-      }
-      if (part.kind === 'set') {
-        value = [...Set.prototype.values.call(value)][part.index];
-        continue;
-      }
-      const descriptor = Object.getOwnPropertyDescriptor(value, part.key);
-      if (!descriptor || !('value' in descriptor))
-        throw new Error('Read-only getter snapshot');
-      value = descriptor.value;
-    }
-    if (value !== child.data) throw new Error('Read-only getter snapshot');
-    return;
+function readLiveSegment(value: unknown, part: EditSegment): unknown {
+  if (!value || typeof value !== 'object')
+    throw new Error('Read-only getter snapshot');
+  if (part.kind === 'map')
+    return isMobxObservableMap(value)
+      ? value.get(part.key)
+      : Map.prototype.get.call(value, part.key);
+  if (part.kind === 'set') {
+    if (isMobxObservableSet(value)) return getSetValueAt(value, part.index);
+    let index = 0;
+    for (const entry of Set.prototype.values.call(value))
+      if (index++ === part.index) return entry;
+    throw new Error('Set entry was not found');
   }
+  const descriptor = Object.getOwnPropertyDescriptor(value, part.key);
+  if (descriptor && 'value' in descriptor) return descriptor.value;
+  if (propertyWriteNotifies(value, part.key))
+    return Reflect.get(value, part.key);
+  throw new Error('Read-only getter snapshot');
 }
 
 function snapshotTarget(
@@ -211,8 +184,11 @@ export function resolveComputedProducerForEdit(
     return null;
   }
 
-  const segments = [editSegment(item)];
   let current = item.parentListItem;
+  if (!(current instanceof PropertyListItem)) return null;
+  const target = current;
+  const path: EditSegment[] = [];
+  let direct = false;
 
   while (current instanceof PropertyListItem && current.property != null) {
     const host = current.parentListItem.data;
@@ -224,31 +200,30 @@ export function resolveComputedProducerForEdit(
           key,
           current.parentListItem instanceof VMListItem,
         );
-    const live = isLiveOwner(current.data);
-    if (
-      mode === 'readonly' ||
-      mode === 'setter' ||
-      (live && typeof mode === 'object')
-    ) {
-      if (Reflect.get(host, key) === current.data) return null;
-      throw new Error('Read-only getter snapshot');
-    }
-    if (live) {
-      if (mode === 'assign' || (mode === 'observable' && Array.isArray(host)))
-        verifyLiveChild(current);
-      return null;
-    }
-    if (typeof mode === 'object' || mode === 'computed') {
-      return snapshotTarget(host, key, mode, current.data, segments, parsed);
+
+    // A live owner needs an in-place edit. Keep walking past observable
+    // fields and entries: a getter above them may recreate the entire chain.
+    direct ||= isLiveOwner(current.data);
+    if (!direct && (typeof mode === 'object' || mode === 'computed')) {
+      return snapshotTarget(
+        host,
+        key,
+        mode,
+        current.data,
+        [...path, editSegment(item)],
+        parsed,
+      );
     }
 
-    // An observable field (including observable.ref) owns the value below it.
-    // Editing that value must not pin a computed higher up the inspector tree.
-    if (hasMobxObject(host)) {
-      return null;
+    if (mode === 'readonly' || mode === 'setter' || typeof mode === 'object') {
+      // Only the object we mutate must be stable, not its containers.
+      let value: unknown = Reflect.get(host, key);
+      for (const part of path) value = readLiveSegment(value, part);
+      if (value !== target.data) throw new Error('Read-only getter snapshot');
+      direct = true;
     }
-
-    segments.unshift(editSegment(current));
+    direct ||= hasMobxObject(host);
+    path.unshift(editSegment(current));
     current = current.parentListItem;
   }
 

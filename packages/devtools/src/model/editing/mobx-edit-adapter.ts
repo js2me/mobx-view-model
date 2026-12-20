@@ -539,24 +539,37 @@ const overrideBySignal = new WeakMap<MobxAtom, GetterOverride>();
 // An alias may point into a cyclic snapshot. Follow data descriptors only,
 // so checking ownership never evaluates unrelated getters.
 function ownsAlias(root: unknown, alias: unknown): boolean {
-  const pending = [root];
+  const pending: object[] = [];
   const seen = new Set<object>();
+  function visit(value: unknown) {
+    if (value === alias) return true;
+    if (value && typeof value === 'object' && !seen.has(value)) {
+      seen.add(value);
+      pending.push(value);
+    }
+    return false;
+  }
+  if (visit(root)) return true;
   while (pending.length) {
-    const current = pending.pop();
-    if (current === alias) return true;
-    if (!current || typeof current !== 'object' || seen.has(current)) continue;
-    seen.add(current);
+    const current = pending.pop()!;
     try {
-      if (current instanceof Map) {
-        for (const entry of Map.prototype.values.call(current))
-          pending.push(entry);
-      } else if (current instanceof Set) {
-        for (const entry of Set.prototype.values.call(current))
-          pending.push(entry);
+      // Only follow snapshot entries and enumerable data fields. MobX
+      // administration symbols lead to unrelated observers and reactions.
+      const prototype = Object.getPrototypeOf(current);
+      if (prototype === Map.prototype || prototype === Set.prototype) {
+        for (const entry of prototype.values.call(current))
+          if (visit(entry)) return true;
+        continue;
       }
-      for (const key of Reflect.ownKeys(current)) {
+      if (prototype === Array.prototype) {
+        if (isObservableArrayOwner(current)) continue;
+      } else if (prototype !== null && prototype !== Object.prototype) {
+        continue;
+      }
+      for (const key of Object.keys(current)) {
         const descriptor = Object.getOwnPropertyDescriptor(current, key);
-        if (descriptor && 'value' in descriptor) pending.push(descriptor.value);
+        if (descriptor && 'value' in descriptor && visit(descriptor.value))
+          return true;
       }
     } catch {
       // A sibling proxy may block inspection.

@@ -465,3 +465,35 @@ it('allows VM subclasses of built-ins while protecting platform instances', () =
     expect(propertyWriteMode(host, 'busy', true)).toBe('readonly');
   }
 });
+
+it('does not notify dependencies linked to an alias only through MobX internals', async () => {
+  const child = { count: 1 };
+  const unrelated = observable({ link: child }, { link: observable.ref });
+  const model = {
+    source: { child },
+    unrelated,
+    get alias() {
+      void this.unrelated;
+      return this.source.child;
+    },
+  };
+  makeObservable(model, { source: observable.ref, unrelated: observable.ref });
+  const seen: number[] = [];
+  const other = vi.fn();
+  const stop = autorun(() => {
+    seen.push(model.source.child.count);
+  });
+  const stopOther = autorun(() => {
+    other(model.unrelated);
+  });
+  try {
+    const ui = inspect(model, ['alias', 'count'], () => model.alias.count);
+    await ui.edit('8');
+    expect(ui.notifications).toEqual([]);
+    expect(seen).toEqual([1, 8]);
+    expect(other).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+    stopOther();
+  }
+});

@@ -736,3 +736,75 @@ for (const stable of [false, true]) {
     }
   });
 }
+
+it('rejects array subclass snapshots before losing private fields', () => {
+  class Values extends Array<number> {
+    #factor = 2;
+    total() {
+      return this[0] * this.#factor;
+    }
+  }
+  const vm = {
+    id: 'model',
+    state: observable({ n: 3 }),
+    get values() {
+      return Values.of(this.state.n) as Values;
+    },
+  };
+  connect({ store: store(vm) });
+  let view = perform(session.read(), 'values', 'expand');
+  view = perform(view, '0', 'edit');
+  view = perform(view, '0', 'apply', '7');
+  expect(view.notifications.join()).toContain('custom array');
+  expect(row(view, '0').editor?.content).toBe('7');
+  expect(vm.values.total()).toBe(6);
+});
+
+it.each(['map', 'set', 'array'])(
+  'checks observable fields below fresh %s entries',
+  (kind) => {
+    const entries: { child: { amount: number } }[] = [];
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        const entry = observable({ child: { amount: 1 } });
+        entries.push(entry);
+        if (kind === 'map') return new Map([['k', entry]]);
+        if (kind === 'set') return new Set([entry]);
+        return [entry];
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, kind === 'map' ? '"k" ⇒' : '0', 'expand');
+    view = perform(view, 'child', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    expect(row(view, 'amount').editor?.content).toBe('7');
+    expect(view.notifications.length).toBeGreaterThan(0);
+    expect(entries.every((entry) => entry.child.amount === 1)).toBe(true);
+  },
+);
+
+it.each(['array', 'nested'])(
+  'edits a stable child in a fresh observable array (%s)',
+  (kind) => {
+    const child = observable({ amount: 1 });
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        return observable.array([
+          kind === 'array' ? child : observable({ child }),
+        ]);
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, '0', 'expand');
+    if (kind === 'nested') view = perform(view, 'child', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    expect(view.notifications).toEqual([]);
+    expect(child.amount).toBe(7);
+  },
+);
