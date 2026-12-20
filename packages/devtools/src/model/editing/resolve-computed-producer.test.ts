@@ -106,3 +106,40 @@ describe('resolveComputedProducerForEdit', () => {
     });
   });
 });
+
+it('copies sparse array snapshots without losing subclass methods or reading siblings', () => {
+  class Values extends Array<number> {
+    total() {
+      return this.reduce((sum, value) => sum + value, 0);
+    }
+  }
+  class Model {
+    constructor() {
+      makeObservable(this, { values: computed });
+    }
+    get values() {
+      const values = new Values(4);
+      values[2] = 1;
+      Object.defineProperty(values, 'unused', {
+        get() {
+          throw new Error('unexpected read');
+        },
+      });
+      return values;
+    }
+  }
+  const host = new Model();
+  const item = asPropertyListItemChain(
+    createPropertyListItemChain([
+      { property: 'values', host },
+      { property: '2', host: host.values },
+    ]),
+  );
+  const target = resolveComputedProducerForEdit(item, 7);
+  if (!target || !('value' in target)) throw new Error('Missing snapshot');
+  const copy = target.value as Values;
+  expect(Array.isArray(copy)).toBe(true);
+  expect(copy.length).toBe(4);
+  expect(0 in copy).toBe(false);
+  expect(copy.total()).toBe(7);
+});

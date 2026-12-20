@@ -388,7 +388,7 @@ function getterRuntimeSource(
 function* getterRuntimeSources(host: object) {
   const own = getterRuntimeSource(host);
   if (own) yield own;
-  for (const key of Object.keys(host)) {
+  for (const key of Reflect.ownKeys(host)) {
     try {
       const value = Object.getOwnPropertyDescriptor(host, key)?.value;
       if (!value || typeof value !== 'object') continue;
@@ -536,6 +536,35 @@ type GetterOverride = {
 const getterOverrides = new WeakMap<Function, GetterOverride>();
 const overrideBySignal = new WeakMap<MobxAtom, GetterOverride>();
 
+// An alias may point into a cyclic snapshot. Follow data descriptors only,
+// so checking ownership never evaluates unrelated getters.
+function ownsAlias(root: unknown, alias: unknown): boolean {
+  const pending = [root];
+  const seen = new Set<object>();
+  while (pending.length) {
+    const current = pending.pop();
+    if (current === alias) return true;
+    if (!current || typeof current !== 'object' || seen.has(current)) continue;
+    seen.add(current);
+    try {
+      if (current instanceof Map) {
+        for (const entry of Map.prototype.values.call(current))
+          pending.push(entry);
+      } else if (current instanceof Set) {
+        for (const entry of Set.prototype.values.call(current))
+          pending.push(entry);
+      }
+      for (const key of Reflect.ownKeys(current)) {
+        const descriptor = Object.getOwnPropertyDescriptor(current, key);
+        if (descriptor && 'value' in descriptor) pending.push(descriptor.value);
+      }
+    } catch {
+      // A sibling proxy may block inspection.
+    }
+  }
+  return false;
+}
+
 export function overrideGetterValue(
   host: object,
   key: PropertyKey,
@@ -579,12 +608,15 @@ export function prepareGetterEdit(
     notifyOwner() {
       for (const dep of dependencies) {
         const owner = overrideBySignal.get(dep);
-        if (owner && owner.value === value) {
+        if (owner && ownsAlias(owner.value, value)) {
           owner.signal.reportChanged();
           owner.local?.reportChanged();
         } else if (
           dep.isMobXObservableValue &&
-          Object.getOwnPropertyDescriptor(dep, 'value_')?.value === value
+          ownsAlias(
+            Object.getOwnPropertyDescriptor(dep, 'value_')?.value,
+            value,
+          )
         )
           dep.reportChanged?.();
       }

@@ -440,3 +440,28 @@ describe('editing VM values', () => {
     expect(source.count).toBe(1);
   });
 });
+
+it('allows VM subclasses of built-ins while protecting platform instances', () => {
+  const state = observable({ busy: false });
+  class List extends Array {
+    get busy() {
+      return state.busy;
+    }
+  }
+  class Day extends Date {
+    get busy() {
+      return state.busy;
+    }
+  }
+  for (const model of [new List(), new Day()]) {
+    expect(setPropertyValue(model, 'busy', true, true).ok).toBe(true);
+    expect(model.busy).toBe(true);
+  }
+  for (const host of [[], new Date(), new Map(), new Set()]) {
+    Object.defineProperty(host, 'busy', {
+      configurable: true,
+      get: () => state.busy,
+    });
+    expect(propertyWriteMode(host, 'busy', true)).toBe('readonly');
+  }
+});

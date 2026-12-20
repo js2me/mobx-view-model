@@ -253,33 +253,39 @@ describe.each(['mobx', 'mobx-v7'])('isolated %s host', (name) => {
 });
 
 describe.each(['mobx', 'mobx-v7'])('plain getters in isolated %s', (name) => {
-  it('reconnects existing autoruns without a VM administration', async () => {
-    const host = createIsolatedHost(name);
-    class Model {
-      state = host.observable({ active: false });
-      get active() {
-        return this.state.active;
+  it.each(['state', 'hidden', Symbol('state')])(
+    'reconnects existing autoruns with source %s',
+    async (key) => {
+      const host = createIsolatedHost(name);
+      class Model {
+        get active() {
+          return (Reflect.get(this, key) as typeof state).active;
+        }
       }
-    }
-    const model = new Model();
-    const values: boolean[] = [];
-    const stop = host.autorun(() => {
-      values.push(model.active);
-    });
-    try {
-      const ui = inspect(model, ['active'], () => null);
-      for (const value of [true, false, true]) {
-        await ui.user.click(ui.row.getByTitle('Toggle'));
-        expect(ui.notifications).toEqual([]);
-        expect(model.active).toBe(value);
-        expect(ui.row.getByText(String(value))).toBeInTheDocument();
+      const state = host.observable({ active: false });
+      const model = Object.defineProperty(new Model(), key, {
+        value: state,
+        enumerable: key !== 'hidden',
+      });
+      const values: boolean[] = [];
+      const stop = host.autorun(() => {
+        values.push(model.active);
+      });
+      try {
+        const ui = inspect(model, ['active'], () => null);
+        for (const value of [true, false, true]) {
+          await ui.user.click(ui.row.getByTitle('Toggle'));
+          expect(ui.notifications).toEqual([]);
+          expect(model.active).toBe(value);
+          expect(ui.row.getByText(String(value))).toBeInTheDocument();
+        }
+        expect(values).toEqual([false, true, false, true]);
+        expect(state.active).toBe(false);
+      } finally {
+        stop();
       }
-      expect(values).toEqual([false, true, false, true]);
-      expect(model.state.active).toBe(false);
-    } finally {
-      stop();
-    }
-  });
+    },
+  );
 });
 
 it('rebinds a shared foreign autorun once and releases subscriptions', async () => {

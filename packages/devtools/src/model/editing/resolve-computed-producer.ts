@@ -101,7 +101,7 @@ function applyNestedEdit(
     updates,
   );
   const copy = Array.isArray(value)
-    ? []
+    ? Object.setPrototypeOf([], Object.getPrototypeOf(value))
     : Object.create(Object.getPrototypeOf(value));
   return Object.defineProperties(copy, descriptors);
 }
@@ -120,13 +120,26 @@ function isLiveOwner(value: object) {
 // A plain getter can allocate a new observable or class inside each result.
 // Verify the same child is reachable through a fresh read before mutating it.
 function verifyLiveChild(child: PropertyListItem) {
-  const path: string[] = [];
+  const path: EditSegment[] = [];
   let current = child;
   while (current.parentListItem instanceof PropertyListItem) {
-    if (current.collectionEntryKind || current.property == null) return;
-    path.unshift(current.property);
-    current = current.parentListItem;
-    if (current.collectionEntryKind || current.property == null) return;
+    const parent = current.parentListItem;
+    const container = parent.data;
+    // Observable collections own their entries. Check the collection itself
+    // against the fresh getter result, including for observable array indices.
+    if (
+      current.collectionEntryKind
+        ? isMobxObservableMap(container) || isMobxObservableSet(container)
+        : Array.isArray(container) && isObservableArrayOwner(container)
+    ) {
+      child = parent;
+      path.length = 0;
+    } else {
+      path.unshift(editSegment(current));
+    }
+    current = parent;
+    if (current.collectionEntryKind) continue;
+    if (current.property == null) return;
     const host = current.parentListItem.data;
     const key = current.property;
     const mode = propertyWriteMode(
@@ -134,11 +147,20 @@ function verifyLiveChild(child: PropertyListItem) {
       key,
       current.parentListItem instanceof VMListItem,
     );
+    if (mode === 'observable' && Array.isArray(host)) continue;
     if (mode === 'computed' || mode === 'observable') return;
     if (mode === 'assign') continue;
     let value = Reflect.get(host, key);
     for (const part of path) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, part);
+      if (part.kind === 'map') {
+        value = Map.prototype.get.call(value, part.key);
+        continue;
+      }
+      if (part.kind === 'set') {
+        value = [...Set.prototype.values.call(value)][part.index];
+        continue;
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, part.key);
       if (!descriptor || !('value' in descriptor))
         throw new Error('Read-only getter snapshot');
       value = descriptor.value;
@@ -212,7 +234,8 @@ export function resolveComputedProducerForEdit(
       throw new Error('Read-only getter snapshot');
     }
     if (live) {
-      if (mode === 'assign') verifyLiveChild(current);
+      if (mode === 'assign' || (mode === 'observable' && Array.isArray(host)))
+        verifyLiveChild(current);
       return null;
     }
     if (typeof mode === 'object' || mode === 'computed') {

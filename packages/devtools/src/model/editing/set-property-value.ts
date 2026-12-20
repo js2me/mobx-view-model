@@ -23,15 +23,17 @@ function isInstanceTarget(host: object) {
       'constructor',
     )?.value;
     if (typeof constructor !== 'function') continue;
-    if (
-      Object.getOwnPropertyDescriptor(constructor, 'prototype')?.value === host
-    )
-      return false;
-    if (
-      Object.getPrototypeOf(current) &&
-      Function.prototype.toString.call(constructor).includes('[native code]')
-    )
-      return false;
+    const prototype = Object.getOwnPropertyDescriptor(
+      constructor,
+      'prototype',
+    )?.value;
+    if (prototype === host) return false;
+    // Only the nearest class identifies the instance. Ignore shadowing fields.
+    if (current === host || prototype !== current) continue;
+    return (
+      !Object.getPrototypeOf(current) ||
+      !Function.prototype.toString.call(constructor).includes('[native code]')
+    );
   }
   return true;
 }

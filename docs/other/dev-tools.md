@@ -200,10 +200,18 @@ For a development-only import, use your bundler's development flag. Here `cart` 
 
 ```ts
 if (import.meta.env.DEV) {
+  let disposed = false;
+  let popup: { destroy(): void } | undefined;
+
+  import.meta.hot?.dispose(() => {
+    disposed = true;
+    popup?.destroy();
+  });
+
   import('mobx-view-model-devtools').then(({ ViewModelDevtools }) => {
-    const popup = ViewModelDevtools.connect(viewModelStore);
+    if (disposed) return;
+    popup = ViewModelDevtools.connect(viewModelStore);
     ViewModelDevtools.connectExtras({ cart });
-    import.meta.hot?.dispose(() => popup.destroy());
   });
 }
 ```
@@ -216,7 +224,7 @@ Core **8.0.0** has no global store creation hook. [Connect the popup explicitly]
 
 ## Stop inspecting
 
-- Click **Stop watching property changes** on a watched row to stop tracking it. Close the popup to pause live observation. Call `destroy()` on the popup instance to remove it and release its subscriptions and timers.
+- Watches can still record changes while the popup is closed. Click **Stop watching property changes** on each watched row, or call `popup.destroy()` to remove the popup and stop all its watches and timers.
 - To keep the popup from coming back, remove the script or connection code, or set `devtools: false` in Vite and restart the dev server.
 - Close both Chrome panels to stop their updates. Restrict **Site access**, disable the extension or remove it in `chrome://extensions`. See the [extension privacy policy](/other/chrome-extension-privacy) for storage details.
 

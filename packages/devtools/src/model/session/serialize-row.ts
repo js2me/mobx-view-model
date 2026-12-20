@@ -127,6 +127,7 @@ export function serializeRow(
   let value: string;
   try {
     value = preview(item);
+    if (value.length > 4096) value = `${value.slice(0, 4096)}…`;
     if (!history && item.editor.isReadOnlyGetter) value += ' (read-only)';
   } catch {
     value = INACCESSIBLE_DISPLAY_LABEL;
@@ -136,7 +137,7 @@ export function serializeRow(
     ...base,
     kind: history ? 'history' : 'property',
     label,
-    value: value.length > 4096 ? `${value.slice(0, 4096)}…` : value,
+    value,
     valueType: getInspectorValueType(item.data),
     expandable: item.isExpandable,
     editor: editor

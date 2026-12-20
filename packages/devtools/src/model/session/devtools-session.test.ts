@@ -636,3 +636,103 @@ it.each(['object', 'array', 'class', 'shared'])(
     expect(vm.state.n).toBe(1);
   },
 );
+
+it('keeps the read-only marker after truncating long getter previews', () => {
+  connect({
+    extras: {
+      get longText() {
+        return 'a'.repeat(5000);
+      },
+    },
+  });
+  expect(row(session.read(), 'longText').value).toMatch(/… \(read-only\)$/);
+});
+
+it.each(['shared', 'mobx', 'mobx-v7'])(
+  'notifies the pinned root when its child is edited through an alias (%s)',
+  (name) => {
+    const host =
+      name === 'shared' ? loadMobx('mobx') : createIsolatedHost(name);
+    const vm = {
+      id: 'model',
+      state: host.observable({ n: 1 }),
+      get snapshot() {
+        return { child: { amount: this.state.n } };
+      },
+      get alias() {
+        return this.snapshot.child;
+      },
+    };
+    const seen: number[] = [];
+    cleanup.push(
+      host.autorun(() => {
+        seen.push(vm.snapshot.child.amount);
+      }),
+    );
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'edit');
+    view = perform(view, 'snapshot', 'apply', '{"child":{"amount":2}}');
+    const sibling = vi.fn();
+    Object.defineProperties(vm.snapshot, {
+      sibling: { value: Object.defineProperty({}, 'unused', { get: sibling }) },
+      cycle: { value: vm.snapshot },
+    });
+    view = perform(view, 'alias', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    expect(view.notifications).toEqual([]);
+    expect(seen).toEqual([1, 2, 7]);
+    expect(sibling).not.toHaveBeenCalled();
+  },
+);
+
+for (const stable of [false, true]) {
+  it.each([
+    'map',
+    'set',
+    'array',
+    'observableArray',
+    'shallowArray',
+    'observableMap',
+    'observableSet',
+  ])(`checks live children under %s entries (stable: ${stable})`, (kind) => {
+    const children: { amount: number }[] = [];
+    function createCollection() {
+      const child = observable({ amount: 1 });
+      children.push(child);
+      if (kind === 'observableMap') return observable.map([['entry', child]]);
+      if (kind === 'observableSet') return observable.set([child]);
+      if (kind === 'observableArray') return observable.array([child]);
+      if (kind === 'shallowArray')
+        return observable.array([{ child }], { deep: false });
+      if (kind === 'map') return new Map([['entry', child]]);
+      if (kind === 'set') return new Set([child]);
+      return [child];
+    }
+    const shared = createCollection();
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        return stable ? shared : createCollection();
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(
+      view,
+      kind.toLowerCase().endsWith('map') ? '"entry" ⇒' : '0',
+      'expand',
+    );
+    if (kind === 'shallowArray') view = perform(view, 'child', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    if (stable) {
+      expect(view.notifications).toEqual([]);
+      expect(children[0].amount).toBe(7);
+    } else {
+      expect(view.notifications.length).toBeGreaterThan(0);
+      expect(row(view, 'amount').editor?.content).toBe('7');
+      expect(children.every((child) => child.amount === 1)).toBe(true);
+    }
+  });
+}
