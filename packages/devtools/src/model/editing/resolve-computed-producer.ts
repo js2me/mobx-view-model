@@ -187,6 +187,8 @@ export function resolveComputedProducerForEdit(
   let current = item.parentListItem;
   if (!(current instanceof PropertyListItem)) return null;
   const target = current;
+  let getterOwner: object | undefined;
+  let producer: ReturnType<typeof snapshotTarget> | null = null;
   const path: EditSegment[] = [];
   let direct = false;
 
@@ -201,31 +203,36 @@ export function resolveComputedProducerForEdit(
           current.parentListItem instanceof VMListItem,
         );
 
-    // A live owner needs an in-place edit. Keep walking past observable
-    // fields and entries: a getter above them may recreate the entire chain.
+    // Keep walking past live fields and entries. An outer getter may
+    // recreate the owner of the computed we are about to override.
     direct ||= isLiveOwner(current.data);
-    if (!direct && (typeof mode === 'object' || mode === 'computed')) {
-      return snapshotTarget(
-        host,
-        key,
-        mode,
-        current.data,
-        [...path, editSegment(item)],
-        parsed,
-      );
-    }
-
-    if (mode === 'readonly' || mode === 'setter' || typeof mode === 'object') {
-      // Only the object we mutate must be stable, not its containers.
-      let value: unknown = Reflect.get(host, key);
-      for (const part of path) value = readLiveSegment(value, part);
-      if (value !== target.data) throw new Error('Read-only getter snapshot');
+    if (mode === 'assign' || mode === 'observable') {
+      direct ||= hasMobxObject(host);
+      path.unshift(editSegment(current));
+    } else {
+      if (!direct && (typeof mode === 'object' || mode === 'computed')) {
+        producer = snapshotTarget(
+          host,
+          key,
+          mode,
+          current.data,
+          [...path, editSegment(item)],
+          parsed,
+        );
+      } else {
+        let value: unknown = Reflect.get(host, key);
+        for (const part of path) value = readLiveSegment(value, part);
+        if (value !== (getterOwner ?? target.data))
+          throw new Error('Read-only getter snapshot');
+      }
+      // The next getter only needs to reach this owner. Do not replay
+      // an already checked accessor or compare a fresh computed result.
+      getterOwner = host;
+      path.length = 0;
       direct = true;
     }
-    direct ||= hasMobxObject(host);
-    path.unshift(editSegment(current));
     current = current.parentListItem;
   }
 
-  return null;
+  return producer;
 }

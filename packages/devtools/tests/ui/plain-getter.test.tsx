@@ -497,3 +497,38 @@ it('does not notify dependencies linked to an alias only through MobX internals'
     stopOther();
   }
 });
+
+it.each(['hidden', Symbol('child'), Symbol('mobx administration')])(
+  'notifies the owner of an alias under snapshot key %s',
+  async (key) => {
+    const child = { count: 1 };
+    const sibling = vi.fn();
+    const source = Object.defineProperties(
+      {},
+      {
+        unused: { get: sibling },
+        [key]: { value: child, enumerable: typeof key === 'symbol' },
+      },
+    );
+    const model = {
+      source,
+      get alias() {
+        return Reflect.get(this.source, key);
+      },
+    };
+    makeObservable(model, { source: observable.ref });
+    const seen: number[] = [];
+    const stop = autorun(() => {
+      seen.push(Reflect.get(model.source, key).count);
+    });
+    try {
+      const ui = inspect(model, ['alias', 'count'], () => model.alias.count);
+      await ui.edit('8');
+      expect(ui.notifications).toEqual([]);
+      expect(seen).toEqual([1, 8]);
+      expect(sibling).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  },
+);

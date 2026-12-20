@@ -536,6 +536,35 @@ type GetterOverride = {
 const getterOverrides = new WeakMap<Function, GetterOverride>();
 const overrideBySignal = new WeakMap<MobxAtom, GetterOverride>();
 
+// Isolated MobX bundles have their own symbol. Its description alone
+// cannot distinguish it from a user-defined snapshot key.
+function isAdministrationLink(key: PropertyKey, value: unknown) {
+  if (typeof key !== 'symbol') return false;
+  if (hostMobxSymbols.has(key)) return true;
+  return (
+    key.description === 'mobx administration' &&
+    value !== null &&
+    typeof value === 'object' &&
+    !!mobxConstructor(value, 'isMobXObservableObjectAdministration')
+  );
+}
+
+function* snapshotValues(current: object): Generator<unknown> {
+  const prototype = Object.getPrototypeOf(current);
+  if (prototype === Map.prototype || prototype === Set.prototype) {
+    yield* prototype.values.call(current);
+  } else if (prototype === Array.prototype) {
+    if (isObservableArrayOwner(current)) return;
+  } else if (prototype !== null && prototype !== Object.prototype) {
+    return;
+  }
+  for (const key of Reflect.ownKeys(current)) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (!descriptor || !('value' in descriptor)) continue;
+    if (!isAdministrationLink(key, descriptor.value)) yield descriptor.value;
+  }
+}
+
 // An alias may point into a cyclic snapshot. Follow data descriptors only,
 // so checking ownership never evaluates unrelated getters.
 function ownsAlias(root: unknown, alias: unknown): boolean {
@@ -553,24 +582,8 @@ function ownsAlias(root: unknown, alias: unknown): boolean {
   while (pending.length) {
     const current = pending.pop()!;
     try {
-      // Only follow snapshot entries and enumerable data fields. MobX
-      // administration symbols lead to unrelated observers and reactions.
-      const prototype = Object.getPrototypeOf(current);
-      if (prototype === Map.prototype || prototype === Set.prototype) {
-        for (const entry of prototype.values.call(current))
-          if (visit(entry)) return true;
-        continue;
-      }
-      if (prototype === Array.prototype) {
-        if (isObservableArrayOwner(current)) continue;
-      } else if (prototype !== null && prototype !== Object.prototype) {
-        continue;
-      }
-      for (const key of Object.keys(current)) {
-        const descriptor = Object.getOwnPropertyDescriptor(current, key);
-        if (descriptor && 'value' in descriptor && visit(descriptor.value))
-          return true;
-      }
+      for (const value of snapshotValues(current))
+        if (visit(value)) return true;
     } catch {
       // A sibling proxy may block inspection.
     }

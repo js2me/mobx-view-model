@@ -808,3 +808,70 @@ it.each(['array', 'nested'])(
     expect(child.amount).toBe(7);
   },
 );
+
+it.each([false, true])(
+  'checks the owner before pinning a nested computed (stable: %s)',
+  (stable) => {
+    const owners: { details: { amount: number } }[] = [];
+    function createOwner() {
+      const owner = observable({
+        get details() {
+          return { amount: 1 };
+        },
+      });
+      owners.push(owner);
+      return owner;
+    }
+    const shared = createOwner();
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        return [stable ? shared : createOwner()];
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, '0', 'expand');
+    view = perform(view, 'details', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    if (stable) {
+      expect(view.notifications).toEqual([]);
+      expect(shared.details.amount).toBe(7);
+    } else {
+      expect(view.notifications.join()).toContain('Read-only getter snapshot');
+      expect(row(view, 'amount').editor?.content).toBe('7');
+      expect(owners.every((owner) => owner.details.amount === 1)).toBe(true);
+    }
+  },
+);
+
+it.each([false, true])(
+  'checks the owner of a nested plain getter (stable: %s)',
+  (stable) => {
+    const details = { amount: 1 };
+    const owner = {
+      get details() {
+        return details;
+      },
+    };
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        return stable ? owner : Object.create(owner);
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, 'details', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    if (stable) {
+      expect(view.notifications).toEqual([]);
+      expect(details.amount).toBe(7);
+    } else {
+      expect(row(view, 'amount').editor?.content).toBe('7');
+      expect(details.amount).toBe(1);
+    }
+  },
+);
