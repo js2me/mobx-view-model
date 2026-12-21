@@ -146,6 +146,7 @@ footer[data-live="true"] .dot { background: var(--live); }
 .row[data-kind="property"] .label { color: var(--prop); }
 .label { flex-shrink: 0; max-width: 65%; }
 .value { margin-left: 6px; }
+.override-label { color: var(--muted); flex-shrink: 0; margin-left: 6px; }
 .row[data-kind="vm"] .value { color: var(--muted); margin-left: 10px; }
 .value[data-type="string"] { color: var(--str); }
 .value:is([data-type="number"], [data-type="boolean"], [data-type="bigint"]) { color: var(--num); }

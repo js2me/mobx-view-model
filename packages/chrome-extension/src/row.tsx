@@ -123,6 +123,11 @@ export function Row({ row, send, highlight, sticky }: RowProps) {
             {row.value}
           </span>
         )}
+        {!editor && row.overrideDescription && (
+          <span className="override-label" title={row.overrideDescription}>
+            (overridden)
+          </span>
+        )}
       </button>
       {editor && (
         <input

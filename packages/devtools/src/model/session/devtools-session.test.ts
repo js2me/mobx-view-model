@@ -162,6 +162,28 @@ it('shares Map, Set and watch history actions with the popup', () => {
   expect(view.rows.some((entry) => entry.kind === 'historyHeader')).toBe(false);
 });
 
+it('reports an override on the getter that owns a nested edit', () => {
+  const source = observable({ label: 'Original' });
+  const model = observable({
+    id: 'dialog',
+    get selectedOption() {
+      return { name: source.label };
+    },
+  });
+  connect({ store: store(model) });
+  let view = session.read();
+  expect(row(view, 'selectedOption').overrideDescription).toBeUndefined();
+  view = perform(view, 'selectedOption', 'expand');
+  view = perform(view, 'name', 'edit');
+  view = perform(view, 'name', 'apply', '"Example"');
+  expect(row(view, 'selectedOption').overrideDescription).toContain(
+    'DevTools pinned this getter',
+  );
+  expect(row(view, 'name').overrideDescription).toBeUndefined();
+  expect(model.selectedOption.name).toBe('Example');
+  expect(source.label).toBe('Original');
+});
+
 it('tracks in-place changes to expanded plain collections and object keys', () => {
   const extras = {
     settings: { country: 'UK' } as Record<string, string>,

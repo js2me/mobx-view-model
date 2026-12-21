@@ -391,6 +391,9 @@ for (const client of ['side panel', 'DevTools']) {
           .toBe(replace ? '"New"' : '"Start"');
         await edit('title', 'Edited');
         await edit('title', 'Again');
+        await expect
+          .poll(() => inspector.text('[data-label="summary"] .override-label'))
+          .toBe('(overridden)');
       });
     }
 

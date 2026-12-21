@@ -743,10 +743,18 @@ function installGetterOverride(
 }
 
 const overrides = new WeakMap<
-  ComputedAtom,
+  MobxAtom,
   { signal: OverrideSignal; value: unknown }
 >();
 const STALE = 2; // MobX 6 IDerivationState.STALE
+
+export function hasPropertyOverride(host: object, key: string): boolean {
+  const atom = getMobxPropertyAtom(host, key);
+  if (atom && overrides.has(atom)) return true;
+  const getter = Object.getOwnPropertyDescriptor(host, key)?.get;
+  const override = getter && getterOverrides.get(getter);
+  return !!override && override.host === host && override.key === key;
+}
 
 export function overrideComputedValue(
   host: object,

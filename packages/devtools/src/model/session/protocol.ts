@@ -33,6 +33,7 @@ export interface InspectorRow {
   label: string;
   value?: string;
   valueType?: string;
+  overrideDescription?: string;
   expanded: boolean;
   expandable: boolean;
   matches: boolean;

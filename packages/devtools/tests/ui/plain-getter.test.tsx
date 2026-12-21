@@ -55,8 +55,10 @@ describe('plain VM accessors', () => {
       const stopSource = observe(model.state, 'busy', changed);
       try {
         const ui = inspect(model, [key], () => model.status);
+        expect(ui.row.queryByText('(overridden)')).toBeNull();
         for (const flag of [true, false, true]) {
           await ui.user.click(ui.row.getByTitle('Toggle'));
+          expect(ui.row.getByText('(overridden)')).toBeInTheDocument();
           expect(ui.notifications).toEqual([]);
           expect(model.state.busy).toBe(false);
           expect(model.busy).toBe(key === 'busy' && flag);

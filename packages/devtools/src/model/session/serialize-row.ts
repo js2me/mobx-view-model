@@ -139,6 +139,7 @@ export function serializeRow(
     label,
     value,
     valueType: getInspectorValueType(item.data),
+    overrideDescription: history ? undefined : item.overrideDescription,
     expandable: item.isExpandable,
     editor: editor
       ? { content: editor.editContent, isFunctionCall: editor.isFunctionCall }

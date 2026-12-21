@@ -4,7 +4,10 @@ import * as annotation from 'yummies/mobx';
 import { applyObservable, type ObservableAnnotationsArray } from 'yummies/mobx';
 import type { Maybe } from 'yummies/types';
 import type { DevtoolsInspector } from '../devtools-inspector';
-import { readPropertyValue } from '../editing/mobx-edit-adapter';
+import {
+  hasPropertyOverride,
+  readPropertyValue,
+} from '../editing/mobx-edit-adapter';
 import { PropertyEditor } from '../editing/property-editor';
 import type { SetEntryIdentity } from '../editing/set-entry-identity';
 import {
@@ -61,6 +64,22 @@ export class PropertyListItem extends ListItem<any> {
   get isWatching() {
     return this.watch.isWatching;
   }
+
+  get overrideDescription(): string | undefined {
+    const key = this.property;
+    if (key == null || this.collectionEntryKind || this.getPreview)
+      return undefined;
+    this.dataWatchAtom.reportObserved();
+    try {
+      if (hasPropertyOverride(this.parent.data, key)) {
+        return 'DevTools pinned this getter’s result. Edit the source data to update other consumers.';
+      }
+    } catch {
+      // A proxy may block descriptor inspection.
+    }
+    return undefined;
+  }
+
   get watchHistory() {
     return this.watch.history;
   }
