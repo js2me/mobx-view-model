@@ -1,5 +1,11 @@
 # mobx-view-model-devtools
 
+## 0.6.4
+
+### Patch Changes
+
+- b2d19a6: Show when editing a getter or a nested value pins a getter override in the popup and Chrome extension. The marker explains that the override applies to the getter result and points to editing the source data for other consumers.
+
 ## 0.6.3
 
 ### Patch Changes
