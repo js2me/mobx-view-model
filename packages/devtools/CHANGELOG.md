@@ -1,5 +1,11 @@
 # mobx-view-model-devtools
 
+## 0.6.3
+
+### Patch Changes
+
+- 5e67fa3: Support per-instance edits to reactive ViewModel getters. Notify observers on repeated edits to plain object and array snapshots, preserve shared references, and report unsupported snapshot edits.
+
 ## 0.6.2
 
 ### Patch Changes
