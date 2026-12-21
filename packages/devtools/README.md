@@ -21,7 +21,7 @@ A standalone devtools panel for inspecting and debugging your `ViewModel` instan
 
 > **Work in Progress** — the API and features may change at any time.
 
-## [Read the docs →](https://js2me.github.io/mobx-view-model/other/dev-tools)
+[Try the live counter](https://js2me.github.io/mobx-view-model/other/dev-tools) to search, watch and edit a real ViewModel. Edits and calls can trigger saves or network requests in your app.
 
 ## Chrome extension
 
@@ -64,7 +64,7 @@ _Script tag (no npm install)_
 <script
   async
   crossOrigin="anonymous"
-  src="//unpkg.com/mobx-view-model-devtools/auto.global.js"
+  src="https://unpkg.com/mobx-view-model-devtools/auto.global.js"
 ></script>
 ```
 
@@ -184,7 +184,12 @@ Setters, enhancers, interception and reaction batching stay in effect. Changes
 inside plain ref/shallow values notify their nearest observable owner, without
 scanning every VM or calling payload lifecycle methods.
 
-Editing a computed pins an override, including computeds with a setter. Its atom
+Editing a computed pins an override, including computeds with a setter.
+Supported getter-only ViewModel properties also accept an override on the
+instance. This leaves the underlying state unchanged. Edit the source observable
+for normal reactive updates. Reload or recreate the instance to clear overrides.
+
+The computed atom
 is retained so dependent computeds keep their normal MobX tracking and equality
 checks. Nested plain snapshot edits pin the nearest computed owner. Observable
 outputs are edited in place, and the parent getter can still replace them when

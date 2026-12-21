@@ -1,25 +1,15 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { runInThisContext } from 'node:vm';
 import { act, cleanup } from '@testing-library/react';
 import { autorun, observable, runInAction } from 'mobx';
 import { describe, expect, it } from 'vitest';
 import { readPropertyValue } from '@/model/editing/mobx-edit-adapter';
 import { inspect } from './inspect';
+import { createIsolatedHost, loadMobx } from './mobx-test-host';
 
 // Simulate two independent bundles of the same MobX build, including distinct
 // administration symbols, while retaining MobX's default shared global state.
 const require = createRequire(import.meta.url);
-function loadMobx(name: string) {
-  const source = readFileSync(
-    require.resolve(`${name}/dist/mobx.cjs.development.js`),
-    'utf8',
-  );
-  const exports = {};
-  runInThisContext(`(function(exports) {${source}\n})`)(exports);
-  return exports as typeof import('mobx');
-}
 const appMobx = loadMobx('mobx');
 
 describe('application and devtools MobX bundles', () => {
@@ -129,12 +119,6 @@ it.each(['key', undefined, {}])(
     ui.expectApp(70);
   },
 );
-
-function createIsolatedHost(name = 'mobx') {
-  const host = loadMobx(name);
-  host.configure({ isolateGlobalState: true, enforceActions: 'never' });
-  return host;
-}
 
 it('updates repeated computed overrides when the host MobX runtime is isolated', async () => {
   const host = createIsolatedHost();
@@ -266,4 +250,237 @@ describe.each(['mobx', 'mobx-v7'])('isolated %s host', (name) => {
       stop();
     }
   });
+});
+
+describe.each(['mobx', 'mobx-v7'])('plain getters in isolated %s', (name) => {
+  it.each(['state', 'hidden', Symbol('state')])(
+    'reconnects existing autoruns with source %s',
+    async (key) => {
+      const host = createIsolatedHost(name);
+      class Model {
+        get active() {
+          return (Reflect.get(this, key) as typeof state).active;
+        }
+      }
+      const state = host.observable({ active: false });
+      const model = Object.defineProperty(new Model(), key, {
+        value: state,
+        enumerable: key !== 'hidden',
+      });
+      const values: boolean[] = [];
+      const stop = host.autorun(() => {
+        values.push(model.active);
+      });
+      try {
+        const ui = inspect(model, ['active'], () => null);
+        for (const value of [true, false, true]) {
+          await ui.user.click(ui.row.getByTitle('Toggle'));
+          expect(ui.notifications).toEqual([]);
+          expect(model.active).toBe(value);
+          expect(ui.row.getByText(String(value))).toBeInTheDocument();
+        }
+        expect(values).toEqual([false, true, false, true]);
+        expect(state.active).toBe(false);
+      } finally {
+        stop();
+      }
+    },
+  );
+});
+
+it('rebinds a shared foreign autorun once and releases subscriptions', async () => {
+  const state = appMobx.observable({ enabled: false });
+  const model = {
+    get enabled() {
+      return state.enabled;
+    },
+  };
+  const values: boolean[] = [];
+  const stop = appMobx.autorun(() => {
+    values.push(model.enabled);
+  });
+  try {
+    const ui = inspect(model, ['enabled'], () => model.enabled);
+    for (const flag of [true, false, true]) {
+      await ui.user.click(ui.row.getByTitle('Toggle'));
+      ui.expectApp(flag);
+      expect(
+        appMobx.getObserverTree(state, 'enabled').observers,
+      ).toBeUndefined();
+    }
+    expect(values).toEqual([false, true, false, true]);
+    cleanup();
+  } finally {
+    stop();
+  }
+  expect(appMobx.getObserverTree(state, 'enabled').observers).toBeUndefined();
+});
+
+it('never constructs an application-specific reaction subclass', async () => {
+  const host = createIsolatedHost();
+  const state = host.observable({ enabled: false });
+  class Model {
+    state = state;
+    get enabled() {
+      return this.state.enabled;
+    }
+  }
+  const model = new Model();
+  let constructions = 0;
+  let value = false;
+  class AppReaction extends host.Reaction {
+    constructor() {
+      super('application', () => this.read());
+      constructions++;
+    }
+    read() {
+      this.track(() => {
+        value = model.enabled;
+      });
+    }
+  }
+  const reaction = new AppReaction();
+  reaction.read();
+  try {
+    const ui = inspect(model, ['enabled'], () => null);
+    await ui.user.click(ui.row.getByTitle('Toggle'));
+    expect(value).toBe(true);
+    expect(constructions).toBe(1);
+  } finally {
+    reaction.dispose();
+  }
+});
+
+it.each(['mobx', 'mobx-v7'])(
+  'retains the isolated %s runtime after detaching the last source observer',
+  async (name) => {
+    const host = createIsolatedHost(name);
+    class Model {
+      state = host.observable({ busy: false });
+      get busy() {
+        return this.state.busy;
+      }
+      get pending() {
+        return this.busy;
+      }
+      get ready() {
+        return !this.pending;
+      }
+    }
+    const model = new Model();
+    const values: boolean[] = [];
+    const stop = host.autorun(() => {
+      values.push(model.pending);
+    });
+    try {
+      const ui = inspect(model, ['busy'], () => null, {
+        additionalPaths: [['pending'], ['ready']],
+      });
+      await ui.user.click(ui.row.getByTitle('Toggle'));
+      expect(
+        host.getObserverTree(model.state, 'busy').observers,
+      ).toBeUndefined();
+      expect(ui.rowFor(['pending']).getByText('true')).toBeInTheDocument();
+      for (const value of [false, true, false]) {
+        await ui.user.click(ui.rowFor(['pending']).getByTitle('Toggle'));
+        expect(ui.notifications).toEqual([]);
+        expect(model.pending).toBe(value);
+        expect(model.busy).toBe(true);
+        expect(
+          ui.rowFor(['ready']).getByText(String(!value)),
+        ).toBeInTheDocument();
+      }
+      expect(values).toEqual([false, true, false, true, false]);
+    } finally {
+      stop();
+    }
+  },
+);
+
+it('reports pre-minified MobX internals as read-only', async () => {
+  const host = loadMobx('mobx', 'production.min');
+  host.configure({ isolateGlobalState: true });
+  const model = {
+    state: host.observable({ busy: false }),
+    get busy() {
+      return this.state.busy;
+    },
+  };
+  const original = Object.getOwnPropertyDescriptor(model, 'busy');
+  const ui = inspect(model, ['busy'], () => null);
+  await ui.user.click(ui.row.getByTitle('Toggle'));
+  expect(ui.notifications[0].title).toContain(
+    'Read-only getter (unsupported MobX runtime)',
+  );
+  expect(Object.getOwnPropertyDescriptor(model, 'busy')).toEqual(original);
+});
+
+it.each(['mobx', 'mobx-v7'])(
+  'toggles a live getter after an external isolated %s change despite an opaque sibling',
+  async (name) => {
+    const host = createIsolatedHost(name);
+    class Model {
+      opaque = new Proxy(
+        {},
+        {
+          ownKeys() {
+            throw new Error('unavailable');
+          },
+        },
+      );
+      state = host.observable({ busy: false });
+      get pending() {
+        return this.state.busy;
+      }
+    }
+    const vm = new Model();
+    const seen: boolean[] = [];
+    const stop = host.autorun(() => {
+      seen.push(vm.pending);
+    });
+    try {
+      const ui = inspect(vm, ['pending'], () => null);
+      act(() =>
+        host.runInAction(() => {
+          vm.state.busy = true;
+        }),
+      );
+      expect(ui.row.getByText('true')).toBeInTheDocument();
+      await ui.user.click(ui.row.getByTitle('Toggle'));
+      expect(ui.notifications).toEqual([]);
+      expect(vm.state.busy).toBe(true);
+      expect(vm.pending).toBe(false);
+      expect(seen).toEqual([false, true, false]);
+    } finally {
+      stop();
+    }
+  },
+);
+
+it('inverts the live getter even if the visible boolean is stale', async () => {
+  const host = createIsolatedHost();
+  const model = {
+    state: host.observable({ busy: false }),
+    forced: false,
+    get active() {
+      return this.state.busy || this.forced;
+    },
+  };
+  const seen: boolean[] = [];
+  const stop = host.autorun(() => {
+    seen.push(model.active);
+  });
+  try {
+    const ui = inspect(model, ['active'], () => null);
+    model.forced = true;
+    expect(model.active).toBe(true);
+    expect(ui.row.getByText('false')).toBeInTheDocument();
+    await ui.user.click(ui.row.getByTitle('Toggle'));
+    expect(ui.notifications).toEqual([]);
+    expect(model.active).toBe(false);
+    expect(model.forced).toBe(true);
+    expect(seen).toEqual([false, false]);
+  } finally {
+    stop();
+  }
 });

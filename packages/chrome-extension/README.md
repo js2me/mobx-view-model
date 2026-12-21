@@ -33,9 +33,15 @@ To use DevTools, open it on the application and select **View Models**. On narro
 
 ## Inspect an application
 
+[Try the counter demo](https://js2me.github.io/mobx-view-model/other/dev-tools) in the **Documentation** store. Search for `docs-demo-counter`, watch `count` and call `increment` with no arguments.
+
 Select a store by name and number. The badge shows the live ViewModel count. Expand **Store data** to inspect the store itself. Switch between tree and list views, search by name, ID or path (try `preferences.`) and use the gear menu to change the theme, property order, grouping and highlighting.
 
 Hover or focus a row for its actions. Edit JSON values, toggle booleans, invoke methods with comma-separated arguments, copy values, watch changes or save a live reference as `$temp1`, `$temp2`, etc. in the page console. Press Enter to apply and Escape to cancel an edit. **Force update bound view** can trigger application lifecycle code. Edits and calls affect the running application.
+
+Edit source observables to keep calculations reactive. Editing a computed or a supported getter without a setter overrides the result on that instance. Reload or recreate the instance to clear the override.
+
+Close both panels to stop live inspection. The extension processes data locally, but your app may already have saved changes or sent requests. See the [privacy policy](https://js2me.github.io/mobx-view-model/other/chrome-extension-privacy).
 
 ## Store discovery
 
@@ -52,8 +58,10 @@ const disconnect = registerDevtoolsSource({
   extras: { cart },
 });
 
-// On application teardown
-disconnect();
+// Call this when the app tears down.
+export function stopInspection() {
+  disconnect();
+}
 ```
 
 Disconnecting removes the explicit name and Extras. A live store from the core or Vite registry remains discoverable.

@@ -2,6 +2,7 @@
 import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPubSub } from 'yummies/complex';
+import { createIsolatedHost, loadMobx } from '../../../tests/ui/mobx-test-host';
 import {
   DevtoolsSession,
   type DevtoolsSource,
@@ -329,3 +330,548 @@ it('combines Vite, standalone and explicit sources without duplicating or openin
   expect(row(view, 'note').value).toBe('"from popup"');
   expect(define).not.toHaveBeenCalled();
 });
+
+it('only offers plain getter overrides on VM rows', () => {
+  const state = observable({ enabled: false });
+  class Base {
+    get enabled() {
+      return state.enabled;
+    }
+  }
+  class Model extends Base {
+    id = 'model';
+    get disabled() {
+      return !this.enabled;
+    }
+  }
+  const vm = new Model();
+  const source = Object.defineProperty(store(vm), 'storeFlag', {
+    get: () => state.enabled,
+    configurable: true,
+  });
+  const extras = {
+    get extraFlag() {
+      return state.enabled;
+    },
+  };
+  connect({ store: source, extras });
+  let view = perform(session.read(), 'Store data', 'expand');
+  for (const key of ['extraFlag', 'storeFlag']) {
+    expect(row(view, key).value).toContain('read-only');
+    expect(row(view, key).operations.map((op) => op.id)).not.toContain(
+      'toggle',
+    );
+    expect(row(view, key).operations.map((op) => op.id)).not.toContain('edit');
+  }
+  for (const value of [true, false]) {
+    view = perform(view, 'enabled', 'toggle');
+    expect(row(view, 'disabled').value).toBe(String(!value));
+    expect(vm.enabled).toBe(value);
+    expect(state.enabled).toBe(false);
+  }
+});
+
+it.each(['mobx', 'mobx-v7'])(
+  'refreshes getter rows and toggles the live value on isolated %s',
+  (name) => {
+    const host = createIsolatedHost(name);
+    class Base {
+      id = 'model';
+      state = host.observable({ busy: false });
+      get active() {
+        return this.state.busy;
+      }
+      get pending() {
+        return this.active;
+      }
+    }
+    class Model extends Base {
+      count = 1;
+      constructor() {
+        super();
+        host.makeObservable(this, { count: host.observable });
+      }
+      get ready() {
+        return !this.pending;
+      }
+    }
+    const vm = new Model();
+    const seen: boolean[] = [];
+    cleanup.push(
+      host.autorun(() => {
+        if (vm.count) seen.push(vm.pending);
+      }),
+    );
+    connect({ store: store(vm) });
+    let view = session.read();
+    expect(row(view, 'state').expanded).toBe(false);
+    host.runInAction(() => {
+      vm.state.busy = true;
+    });
+    view = session.read();
+    expect(row(view, 'active').value).toBe('true');
+    expect(row(view, 'pending').value).toBe('true');
+    expect(row(view, 'ready').value).toBe('false');
+    host.runInAction(() => {
+      vm.state.busy = false;
+    });
+    view = perform(view, 'state', 'expand');
+    expect(row(view, 'pending').value).toBe('false');
+    view = perform(view, 'busy', 'toggle');
+    expect(vm.state.busy).toBe(true);
+    expect(row(view, 'pending').value).toBe('true');
+    expect(row(view, 'ready').value).toBe('false');
+    view = perform(view, 'pending', 'toggle');
+    expect(row(view, 'pending').value).toBe('false');
+    expect(vm.state.busy).toBe(true);
+    expect(seen).toEqual([false, true, false, true, false]);
+    view = perform(view, 'state', 'expand');
+    view = perform(view, 'active', 'toggle');
+    expect(row(view, 'active').value).toBe('false');
+    expect(row(view, 'pending').value).toBe('false');
+    view = perform(view, 'pending', 'toggle');
+    expect(row(view, 'ready').value).toBe('false');
+    expect(vm.state.busy).toBe(true);
+  },
+);
+
+it.each(['mobx', 'mobx-v7'])(
+  'recovers a throwing getter after its isolated %s dependency changes',
+  (name) => {
+    const host = createIsolatedHost(name);
+    const vm = {
+      id: 'model',
+      state: host.observable({ busy: false }),
+      get pending() {
+        if (this.state.busy) throw new Error('failed');
+        return false;
+      },
+    };
+    cleanup.push(host.autorun(() => void vm.state.busy));
+    connect({ store: store(vm) });
+    const value = () => row(session.read(), 'pending').value;
+    expect(value()).toBe('false');
+    host.runInAction(() => {
+      vm.state.busy = true;
+    });
+    expect(value()).toContain('Inaccessible');
+    host.runInAction(() => {
+      vm.state.busy = false;
+    });
+    expect(value()).toBe('false');
+  },
+);
+
+it.each([
+  ['shared', 'mobx'],
+  ['isolated', 'mobx'],
+  ['isolated', 'mobx-v7'],
+])(
+  'publishes nested edits after replacing getter values on %s %s',
+  (runtime, name) => {
+    const host =
+      runtime === 'shared' ? loadMobx(name) : createIsolatedHost(name);
+    class Model {
+      id = 'model';
+      state = host.observable({ seed: 1 });
+      get details() {
+        return { count: this.state.seed };
+      }
+      get list() {
+        return [String(this.state.seed)];
+      }
+    }
+    const vm = new Model();
+    const seen: string[] = [];
+    cleanup.push(
+      host.autorun(() => {
+        seen.push(`${vm.details.count}/${vm.list[0]}`);
+      }),
+    );
+    connect({ store: store(vm) });
+    let view = session.read();
+    function edit(key: string, input: string, expected: string) {
+      view = perform(view, key, 'edit');
+      expect(row(view, key).editor).toBeDefined();
+      view = perform(view, key, 'apply', input);
+      expect(view.notifications).toEqual([]);
+      expect(row(view, key).editor).toBeUndefined();
+      expect(`${vm.details.count}/${vm.list[0]}`).toBe(expected);
+      expect(seen.at(-1)).toBe(expected);
+      if (key === 'count' || key === '0')
+        expect(row(view, key).value).toBe(input);
+    }
+    edit('details', '{"count":2}', '2/1');
+    view = perform(view, 'details', 'expand');
+    const details = vm.details;
+    edit('count', '3', '3/1');
+    edit('count', '4', '4/1');
+    expect(details.count).toBe(2);
+    edit('list', '["a"]', '4/a');
+    view = perform(view, 'list', 'expand');
+    const list = vm.list;
+    edit('0', '"b"', '4/b');
+    edit('0', '"c"', '4/c');
+    expect(list).toEqual(['a']);
+    expect(vm.state.seed).toBe(1);
+  },
+);
+
+it.each(['store', 'extras'])(
+  'edits only stable objects exposed by %s getters',
+  (kind) => {
+    const shared = { amount: 1 };
+    const state = observable({ seed: 2 });
+    const target = {
+      get stable() {
+        return shared;
+      },
+      get temporary() {
+        return { number: state.seed };
+      },
+    };
+    const source = store({ id: 'model' });
+    if (kind === 'store')
+      Object.defineProperties(source, Object.getOwnPropertyDescriptors(target));
+    connect({ store: source, extras: kind === 'extras' ? target : undefined });
+    let view = session.read();
+    if (kind === 'store') view = perform(view, 'Store data', 'expand');
+    view = perform(view, 'stable', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '3');
+    expect(view.notifications).toEqual([]);
+    expect(shared.amount).toBe(3);
+    view = perform(view, 'temporary', 'expand');
+    view = perform(view, 'number', 'edit');
+    view = perform(view, 'number', 'apply', '4');
+    expect(view.notifications.join()).toContain('Read-only getter');
+    expect(row(view, 'number').editor?.content).toBe('4');
+    expect(state.seed).toBe(2);
+  },
+);
+
+it.each(['shared', 'mobx', 'mobx-v7'])(
+  'refreshes consumers of a pinned snapshot through an alias (%s)',
+  (name) => {
+    const host =
+      name === 'shared' ? loadMobx('mobx') : createIsolatedHost(name);
+    class Model {
+      id = 'model';
+      state = host.observable({ n: 1 });
+      get snapshot() {
+        return { amount: this.state.n };
+      }
+      get alias() {
+        return this.snapshot;
+      }
+      get doubled() {
+        return this.alias.amount * 2;
+      }
+    }
+    const vm = new Model();
+    const seen: number[] = [];
+    cleanup.push(
+      host.autorun(() => {
+        seen.push(vm.doubled);
+      }),
+    );
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'edit');
+    view = perform(view, 'snapshot', 'apply', '{"amount":2}');
+    expect(row(view, 'doubled').value).toBe('4');
+    view = perform(view, 'alias', 'expand');
+    for (const amount of [7, 9]) {
+      view = perform(view, 'amount', 'edit');
+      view = perform(view, 'amount', 'apply', String(amount));
+      expect(view.notifications).toEqual([]);
+      expect(vm.doubled).toBe(amount * 2);
+      expect(seen.at(-1)).toBe(amount * 2);
+      expect(row(view, 'doubled').value).toBe(String(amount * 2));
+      expect(row(view, 'amount').value).toBe(String(amount));
+    }
+    expect(Object.hasOwn(vm, 'alias')).toBe(false);
+    expect(vm.state.n).toBe(1);
+  },
+);
+
+it.each(['object', 'array', 'class', 'shared'])(
+  'checks the identity of a live child in a fresh snapshot (%s)',
+  (kind) => {
+    class Child {
+      constructor(public amount: number) {}
+    }
+    const shared = observable({ amount: 1 });
+    const vm = {
+      id: 'model',
+      state: observable({ n: 1 }),
+      get snapshot() {
+        const n = this.state.n;
+        const child =
+          kind === 'shared'
+            ? shared
+            : kind === 'class'
+              ? new Child(n)
+              : kind === 'array'
+                ? observable.array([n])
+                : observable({ amount: n });
+        return { child };
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, 'child', 'expand');
+    const key = kind === 'array' ? '0' : 'amount';
+    view = perform(view, key, 'edit');
+    view = perform(view, key, 'apply', '7');
+    if (kind === 'shared') {
+      expect(view.notifications).toEqual([]);
+      expect(vm.snapshot.child).toBe(shared);
+      expect(shared.amount).toBe(7);
+      expect(row(view, key).value).toBe('7');
+    } else {
+      expect(view.notifications.join()).toContain('Read-only getter');
+      expect(row(view, key).editor?.content).toBe('7');
+      expect(Reflect.get(vm.snapshot.child, key)).toBe(1);
+    }
+    expect(vm.state.n).toBe(1);
+  },
+);
+
+it('keeps the read-only marker after truncating long getter previews', () => {
+  connect({
+    extras: {
+      get longText() {
+        return 'a'.repeat(5000);
+      },
+    },
+  });
+  expect(row(session.read(), 'longText').value).toMatch(/… \(read-only\)$/);
+});
+
+it.each(['shared', 'mobx', 'mobx-v7'])(
+  'notifies the pinned root when its child is edited through an alias (%s)',
+  (name) => {
+    const host =
+      name === 'shared' ? loadMobx('mobx') : createIsolatedHost(name);
+    const vm = {
+      id: 'model',
+      state: host.observable({ n: 1 }),
+      get snapshot() {
+        return { child: { amount: this.state.n } };
+      },
+      get alias() {
+        return this.snapshot.child;
+      },
+    };
+    const seen: number[] = [];
+    cleanup.push(
+      host.autorun(() => {
+        seen.push(vm.snapshot.child.amount);
+      }),
+    );
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'edit');
+    view = perform(view, 'snapshot', 'apply', '{"child":{"amount":2}}');
+    const sibling = vi.fn();
+    Object.defineProperties(vm.snapshot, {
+      sibling: { value: Object.defineProperty({}, 'unused', { get: sibling }) },
+      cycle: { value: vm.snapshot },
+    });
+    view = perform(view, 'alias', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    expect(view.notifications).toEqual([]);
+    expect(seen).toEqual([1, 2, 7]);
+    expect(sibling).not.toHaveBeenCalled();
+  },
+);
+
+for (const stable of [false, true]) {
+  it.each([
+    'map',
+    'set',
+    'array',
+    'observableArray',
+    'shallowArray',
+    'observableMap',
+    'observableSet',
+  ])(`checks live children under %s entries (stable: ${stable})`, (kind) => {
+    const children: { amount: number }[] = [];
+    function createCollection() {
+      const child = observable({ amount: 1 });
+      children.push(child);
+      if (kind === 'observableMap') return observable.map([['entry', child]]);
+      if (kind === 'observableSet') return observable.set([child]);
+      if (kind === 'observableArray') return observable.array([child]);
+      if (kind === 'shallowArray')
+        return observable.array([{ child }], { deep: false });
+      if (kind === 'map') return new Map([['entry', child]]);
+      if (kind === 'set') return new Set([child]);
+      return [child];
+    }
+    const shared = createCollection();
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        return stable ? shared : createCollection();
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(
+      view,
+      kind.toLowerCase().endsWith('map') ? '"entry" ⇒' : '0',
+      'expand',
+    );
+    if (kind === 'shallowArray') view = perform(view, 'child', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    if (stable) {
+      expect(view.notifications).toEqual([]);
+      expect(children[0].amount).toBe(7);
+    } else {
+      expect(view.notifications.length).toBeGreaterThan(0);
+      expect(row(view, 'amount').editor?.content).toBe('7');
+      expect(children.every((child) => child.amount === 1)).toBe(true);
+    }
+  });
+}
+
+it('rejects array subclass snapshots before losing private fields', () => {
+  class Values extends Array<number> {
+    #factor = 2;
+    total() {
+      return this[0] * this.#factor;
+    }
+  }
+  const vm = {
+    id: 'model',
+    state: observable({ n: 3 }),
+    get values() {
+      return Values.of(this.state.n) as Values;
+    },
+  };
+  connect({ store: store(vm) });
+  let view = perform(session.read(), 'values', 'expand');
+  view = perform(view, '0', 'edit');
+  view = perform(view, '0', 'apply', '7');
+  expect(view.notifications.join()).toContain('custom array');
+  expect(row(view, '0').editor?.content).toBe('7');
+  expect(vm.values.total()).toBe(6);
+});
+
+it.each(['map', 'set', 'array'])(
+  'checks observable fields below fresh %s entries',
+  (kind) => {
+    const entries: { child: { amount: number } }[] = [];
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        const entry = observable({ child: { amount: 1 } });
+        entries.push(entry);
+        if (kind === 'map') return new Map([['k', entry]]);
+        if (kind === 'set') return new Set([entry]);
+        return [entry];
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, kind === 'map' ? '"k" ⇒' : '0', 'expand');
+    view = perform(view, 'child', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    expect(row(view, 'amount').editor?.content).toBe('7');
+    expect(view.notifications.length).toBeGreaterThan(0);
+    expect(entries.every((entry) => entry.child.amount === 1)).toBe(true);
+  },
+);
+
+it.each(['array', 'nested'])(
+  'edits a stable child in a fresh observable array (%s)',
+  (kind) => {
+    const child = observable({ amount: 1 });
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        return observable.array([
+          kind === 'array' ? child : observable({ child }),
+        ]);
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, '0', 'expand');
+    if (kind === 'nested') view = perform(view, 'child', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    expect(view.notifications).toEqual([]);
+    expect(child.amount).toBe(7);
+  },
+);
+
+it.each([false, true])(
+  'checks the owner before pinning a nested computed (stable: %s)',
+  (stable) => {
+    const owners: { details: { amount: number } }[] = [];
+    function createOwner() {
+      const owner = observable({
+        get details() {
+          return { amount: 1 };
+        },
+      });
+      owners.push(owner);
+      return owner;
+    }
+    const shared = createOwner();
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        return [stable ? shared : createOwner()];
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, '0', 'expand');
+    view = perform(view, 'details', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    if (stable) {
+      expect(view.notifications).toEqual([]);
+      expect(shared.details.amount).toBe(7);
+    } else {
+      expect(view.notifications.join()).toContain('Read-only getter snapshot');
+      expect(row(view, 'amount').editor?.content).toBe('7');
+      expect(owners.every((owner) => owner.details.amount === 1)).toBe(true);
+    }
+  },
+);
+
+it.each([false, true])(
+  'checks the owner of a nested plain getter (stable: %s)',
+  (stable) => {
+    const details = { amount: 1 };
+    const owner = {
+      get details() {
+        return details;
+      },
+    };
+    const vm = {
+      id: 'model',
+      get snapshot() {
+        return stable ? owner : Object.create(owner);
+      },
+    };
+    connect({ store: store(vm) });
+    let view = perform(session.read(), 'snapshot', 'expand');
+    view = perform(view, 'details', 'expand');
+    view = perform(view, 'amount', 'edit');
+    view = perform(view, 'amount', 'apply', '7');
+    if (stable) {
+      expect(view.notifications).toEqual([]);
+      expect(details.amount).toBe(7);
+    } else {
+      expect(row(view, 'amount').editor?.content).toBe('7');
+      expect(details.amount).toBe(1);
+    }
+  },
+);

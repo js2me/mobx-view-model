@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { type BrowserContext, expect, type Page } from '@playwright/test';
 import { test, url } from './browser';
 import { attach, openPanel, panelControls } from './devtools';
 
@@ -329,3 +329,140 @@ test('releases subscriptions even if the side panel misses its unload events', a
   await expect.poll(() => reopened.value('currency')).toBe('"USD"');
   await expect(app.locator('body')).toHaveAttribute('data-observing', 'true');
 });
+
+for (const client of ['side panel', 'DevTools']) {
+  test.describe(`production MobX 6 in the ${client}`, () => {
+    test.use({ autoDevTools: client === 'DevTools' });
+
+    async function openEditor(context: BrowserContext, kind = 'getter') {
+      const app = context.pages()[0];
+      await app.goto(`${url}loading/dist/index.html?edit&isolated&${kind}`);
+      const output = app.locator('output');
+      await expect(output).toContainText('"title":"Start"');
+      const inspector =
+        client === 'DevTools'
+          ? await openPanel(await context.newCDPSession(app))
+          : await openSidePanel(app);
+
+      async function edit(label: string, value: number | string) {
+        const content = JSON.stringify(value);
+        await inspector.submit(label, content);
+        await expect
+          .poll(
+            async () => ({
+              row: await inspector.value(label),
+              app: JSON.parse(await output.innerText())[label],
+            }),
+            { message: label },
+          )
+          .toEqual({ row: content, app: value });
+      }
+      return { inspector, edit, output };
+    }
+
+    for (const kind of ['getter', 'computed']) {
+      test(`edits reactive ${kind} and observable values repeatedly (isolated)`, async ({
+        context,
+      }) => {
+        const { edit } = await openEditor(context, kind);
+        await edit('doubled', 9);
+        await edit('doubled', 11);
+        await edit('caption', 'First');
+        await edit('caption', 'Second');
+        await edit('count', 3);
+        await edit('count', 4);
+        await edit('text', 'One');
+        await edit('text', 'Two');
+      });
+    }
+
+    for (const replace of [false, true]) {
+      test(`edits nested title on ${replace ? 'replaced object' : 'fresh getter snapshot'} (isolated)`, async ({
+        context,
+      }) => {
+        const { inspector, edit, output } = await openEditor(context);
+        if (replace) {
+          await inspector.submit('summary', '{"title":"New","count":1}');
+          await expect(output).toContainText('"title":"New"');
+        }
+        await inspector.click('[data-label="summary"] .row-content');
+        await expect
+          .poll(() => inspector.value('title'))
+          .toBe(replace ? '"New"' : '"Start"');
+        await edit('title', 'Edited');
+        await edit('title', 'Again');
+      });
+    }
+
+    const cases = [
+      { kind: 'getter', query: '' },
+      { kind: 'computed', query: '?computed' },
+    ];
+    if (client === 'side panel')
+      cases.push({ kind: 'isolated getter', query: '?isolated' });
+
+    for (const { kind, query } of cases) {
+      test(`pins inherited setterless ${kind} values independently`, async ({
+        context,
+      }) => {
+        const app = context.pages()[0];
+        await app.goto(`${url}loading/dist/index.html${query}`);
+        const output = app.locator('output');
+        await expect(output).toHaveText('[1,false,false,false,true]');
+        const inspector =
+          client === 'DevTools'
+            ? await openPanel(await context.newCDPSession(app))
+            : await openSidePanel(app);
+
+        async function check(
+          source: boolean,
+          loading: boolean,
+          isLoading: boolean,
+          ready: boolean,
+        ) {
+          await expect
+            .poll(async () => {
+              const notice = await inspector.text('.notice');
+              if (notice?.includes('Cannot update property'))
+                throw new Error(notice);
+              return {
+                output: await output.textContent(),
+                rows: await Promise.all(
+                  ['count', 'loading', 'isLoading', 'isPageReady'].map(
+                    inspector.value,
+                  ),
+                ),
+              };
+            })
+            .toEqual({
+              output: JSON.stringify([7, source, loading, isLoading, ready]),
+              rows: [7, loading, isLoading, ready].map(String),
+            });
+        }
+
+        await inspector.submit('count', '7');
+        await check(false, false, false, true);
+        await app.getByRole('button').click();
+        await check(true, true, true, false);
+
+        await inspector.action('loading', 'Toggle');
+        await check(true, false, false, true);
+        await inspector.action('isLoading', 'Toggle');
+        await check(true, false, true, false);
+        await inspector.action('isPageReady', 'Toggle');
+        await check(true, false, true, true);
+
+        await inspector.action('loading', 'Toggle');
+        await check(true, true, true, true);
+        await inspector.action('isLoading', 'Toggle');
+        await check(true, true, false, true);
+        await inspector.action('isPageReady', 'Toggle');
+        await check(true, true, false, false);
+
+        // Changing the source again must not remove any pinned override.
+        await app.getByRole('button').click();
+        await check(false, true, false, false);
+      });
+    }
+  });
+}

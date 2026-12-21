@@ -1,6 +1,6 @@
 # MobX View Models privacy policy
 
-This policy covers versions 0.2.1 and 0.2.2 of the MobX View Models browser extension. It applies to both the Chrome side panel and the View Models tab in Chrome DevTools.
+This policy covers versions 0.2.1, 0.2.2 and 0.2.3 of the MobX View Models browser extension. It applies to both the Chrome side panel and the View Models tab in Chrome DevTools.
 
 ## What the inspector reads
 
