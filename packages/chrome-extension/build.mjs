@@ -1,5 +1,7 @@
-import { copyFile } from 'node:fs/promises';
+import { copyFile, writeFile } from 'node:fs/promises';
 import { build } from 'vite';
+import devtoolsPackage from '../devtools/package.json' with { type: 'json' };
+import manifest from './manifest.template.json' with { type: 'json' };
 import { bridgeKey } from './src/bridge.ts';
 
 await build({
@@ -17,6 +19,10 @@ await build({
   },
 });
 await copyFile('../../assets/logo.png', 'dist/icon.png');
+await writeFile(
+  'dist/manifest.json',
+  `${JSON.stringify({ ...manifest, version: devtoolsPackage.version }, null, 2)}\n`,
+);
 
 // The inspector executes in the inspected page, never in the extension world.
 // Keep it self-contained so the page needs no script tag or network access.

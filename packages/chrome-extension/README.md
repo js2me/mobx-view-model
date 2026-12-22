@@ -6,7 +6,7 @@ Click **MobX View Models** in the Chrome toolbar to inspect your application in 
 
 ## Install from GitHub Releases
 
-1. Open the latest [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) tagged `mobx-view-model-devtools@…`. Starting with DevTools 0.6.0, **Assets** includes `mobx-view-model-chrome-extension-<version>.zip`. The filename uses the extension's own manifest version.
+1. Open the latest [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) tagged `mobx-view-model-devtools@…`. Download `mobx-view-model-chrome-extension-<version>.zip` from **Assets**. Current builds use the DevTools package version in both the ZIP filename and the extension manifest.
 2. Extract the ZIP. In Chrome 116 or later, open `chrome://extensions` and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted directory containing `manifest.json`.
 4. Open **MobX View Models** from Chrome's side panel menu or the extension's toolbar icon. The panel connects to the active tab automatically.

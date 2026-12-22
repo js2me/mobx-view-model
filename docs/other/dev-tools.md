@@ -71,7 +71,7 @@ Nested edits on shared observable objects and class instances apply in place. Pl
 
 You can use either Chrome panel without adding a popup to your app.
 
-1. In a [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) from 0.6.0 onward, open **Assets**. Download and extract `mobx-view-model-chrome-extension-<version>.zip`. The file uses the extension's own version number.
+1. In a [DevTools release](https://github.com/js2me/mobx-view-model/releases?q=mobx-view-model-devtools) from 0.6.0 onward, open **Assets**. Download and extract `mobx-view-model-chrome-extension-<version>.zip`. Current builds use the DevTools release version in the filename and the extension manifest.
 2. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**. Select the extracted folder containing `manifest.json`.
 3. Check **Site access** in the extension's settings. Chrome requests access to HTTP and HTTPS sites on install or update. You can limit access to the sites you debug.
 4. Open your app. Choose **MobX View Models** from the side panel menu or pin the extension and click its toolbar icon. Since extension 0.2.1, the side panel follows the active tab in that window on allowed sites.
