@@ -1,5 +1,11 @@
 # mobx-view-model-devtools
 
+## 0.6.5
+
+### Patch Changes
+
+- 7e4d8d0: Use the DevTools package version in the Chrome extension manifest and release ZIP filename.
+
 ## 0.6.4
 
 ### Patch Changes
