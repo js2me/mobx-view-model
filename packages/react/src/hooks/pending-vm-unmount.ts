@@ -44,7 +44,7 @@ const pendingOwners: Pick<FinalizationRegistry<VmInstance>, 'register' | 'unregi
     if (timer != null) clearTimeout(timer);
     return timers.delete(owner);
   },
-} : new FinalizationRegistry<VmInstance>(releaseVm);
+} : /* @__PURE__ */ new FinalizationRegistry<VmInstance>(releaseVm);
 
 // Activity commits insertion effects even when it defers layout effects.
 // Stop the fallback clock until the layout effect takes over or React deletes

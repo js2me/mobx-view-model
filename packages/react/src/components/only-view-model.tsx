@@ -20,7 +20,7 @@ export type OnlyViewModelProps<TViewModel extends AnyViewModel> = {
       config?: UseCreateViewModelConfig<TViewModel>;
     });
 
-export const OnlyViewModel = observer(
+export const OnlyViewModel = /* @__PURE__ */ observer(
   <TViewModel extends AnyViewModel>({
     model,
     config,

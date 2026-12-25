@@ -35,7 +35,7 @@ const stagedStores = new WeakMap<ViewModelStore, StagedStore>();
 /** Releases a VM whose React fiber was discarded before it could commit. */
 const stagedVmRegistry: FinalizationRegistry<StagedRegistryEntry> | null =
   typeof FinalizationRegistry === 'function'
-    ? new FinalizationRegistry<StagedRegistryEntry>(({ entries, id, vm }) => {
+    ? /* @__PURE__ */ new FinalizationRegistry<StagedRegistryEntry>(({ entries, id, vm }) => {
         if (entries.get(id)?.vm === vm) entries.delete(id);
       })
     : null;
