@@ -137,7 +137,7 @@ const Component = withViewModel(YourVM, () => {
 ```
 
 ### `fallback`   
-Component to render if the view model is not ready to render yet (for example while async [`willMount()`](/api/view-models/base-implementation#willmount-void) / `mount()` is in progress and the hook is **not** suspending).
+For classes with the [`ViewModel`](/api/view-models/interface) lifecycle, the wrapper shows this component while [`willMount()`](/api/view-models/base-implementation#willmount-void) or `mount()` is pending. The client renders `ViewModelSimple` immediately, so handle its loading state in the view.
 
 During server rendering on React 19+ with [`mode: 'ssr'`](/api/view-models/view-models-config#mode), the hook passes the mount promise to [`use()`](https://react.dev/reference/react/use). Put [`Suspense`](https://react.dev/reference/react/Suspense) around the tree to show loading UI while the server waits. On the client, `mount()` starts in a layout effect. The wrapper can show `fallback` while the model finishes mounting.
 

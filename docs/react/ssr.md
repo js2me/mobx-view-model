@@ -171,6 +171,8 @@ hydrateRoot(
 
 Prefer async work in [`willMount()`](/api/view-models/base-implementation#willmount-void).
 
+These readiness checks apply to models with the `ViewModel` lifecycle. The client renders [`ViewModelSimple`](/api/view-models/view-model-simple) immediately. Track its loading state explicitly in the view.
+
 ```tsx
 import { sleep } from "yummies/async";
 

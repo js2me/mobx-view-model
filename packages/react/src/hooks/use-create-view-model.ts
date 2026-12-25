@@ -95,7 +95,8 @@ function changedDuringRefresh(a: unknown, b: unknown, depth = 2): boolean {
     const before = Object.getOwnPropertyDescriptor(a, key);
     if (!before) return true;
     const after = Object.getOwnPropertyDescriptor(b, key);
-    if (!after || !('value' in before && 'value' in after)) continue;
+    if (!after || ('value' in before) !== ('value' in after)) return true;
+    if (before.get !== after.get || before.set !== after.set) return true;
     if (changedDuringRefresh(before.value, after.value, depth - 1)) return true;
   }
   return false;

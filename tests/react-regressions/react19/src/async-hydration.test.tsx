@@ -23,7 +23,8 @@ test('synchronous hydration keeps the server DOM and runs each wrapper hook once
     viewModelsConfig.mode = 'ssr';
     _internals.isClient = false;
     container.innerHTML = renderToString(tree);
-    const first = container.firstChild;
+    const serverNodes = Array.from(container.childNodes);
+    expect(serverNodes).toHaveLength(2);
     simpleHook.mockClear();
     baseHook.mockClear();
     _internals.isClient = true;
@@ -31,7 +32,10 @@ test('synchronous hydration keeps the server DOM and runs each wrapper hook once
       root = hydrateRoot(container, tree, { onRecoverableError });
     });
     expect(onRecoverableError).not.toHaveBeenCalled();
-    expect(container.firstChild).toBe(first);
+    expect(container.childNodes).toHaveLength(serverNodes.length);
+    serverNodes.forEach((node, index) => {
+      expect(container.childNodes[index]).toBe(node);
+    });
     expect(container.textContent).toBe('PageLabel');
     expect(simpleHook).toHaveBeenCalledTimes(1);
     expect(baseHook).toHaveBeenCalledTimes(1);

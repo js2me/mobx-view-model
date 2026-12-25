@@ -324,6 +324,29 @@ test('a refresh does not read unused payload getters', () => {
   expect(read).not.toHaveBeenCalled();
 });
 
+test('a batched payload can replace an accessor without reading it during comparison', () => {
+  const read = vi.fn(() => 'C');
+  const last = { get value() { return read(); } };
+  const first = { value: 'A' };
+  const second = { get value() { return 'B'; } };
+  class Label {
+    value = '';
+    setPayload({ value }: Payload) { this.value = value; }
+  }
+  const Consumer = ({ payload }: { payload: Payload }) => {
+    const [override, setOverride] = useState<Payload>();
+    const model = useCreateViewModel(Label, override ?? payload);
+    useLayoutEffect(() => {
+      if (payload === second) setOverride(last);
+    }, [payload]);
+    return <span>{model.value}</span>;
+  };
+  const view = render(<Consumer payload={first} />);
+  view.rerender(<Consumer payload={second} />);
+  expect(view.container.textContent).toBe('C');
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
 test('a changing render counter cannot start a refresh loop', () => {
   let renders = 0;
   class Label {
