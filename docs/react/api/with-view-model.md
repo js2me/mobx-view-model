@@ -63,7 +63,7 @@ const Row = withViewModel(RowVM, ({ model }) => (
 
 React compares each prop with `Object.is`. Keep the same `item` reference for unchanged rows. A new object, callback or JSX child on each render defeats the comparison. When React skips the wrapper, it also skips `getPayload` and `reactHook`.
 
-The view still observes MobX data. Context changes, local state and forwarded refs can trigger updates, and [`connect()`](#connectanchor) still registers anchors. Pass the original view function to the HOC so it can apply `observer`.
+The view still observes MobX data. Context changes, local state and forwarded refs can trigger updates, and [`connect()`](#connect-anchor) still registers anchors. Pass the original view function to the HOC so it can apply `observer`.
 
 ### `forwardRef`   
 This parameter wraps the React component with the `React.forwardRef` HOC.  
@@ -137,9 +137,9 @@ const Component = withViewModel(YourVM, () => {
 ```
 
 ### `fallback`   
-For classes with the [`ViewModel`](/api/view-models/interface) lifecycle, the wrapper shows this component while [`willMount()`](/api/view-models/base-implementation#willmount-void) or `mount()` is pending. The client renders `ViewModelSimple` immediately, so handle its loading state in the view.
+On the client, `mount()` starts in a layout effect. For classes with the [`ViewModel`](/api/view-models/interface) lifecycle, the wrapper can show `fallback` while [`willMount()`](/api/view-models/base-implementation#willmount-void) or `mount()` is pending. The client renders [`ViewModelSimple`](/api/view-models/view-model-simple) immediately, so handle its loading state in the view.
 
-During server rendering on React 19+ with [`mode: 'ssr'`](/api/view-models/view-models-config#mode), the hook passes the mount promise to [`use()`](https://react.dev/reference/react/use). Put [`Suspense`](https://react.dev/reference/react/Suspense) around the tree to show loading UI while the server waits. On the client, `mount()` starts in a layout effect. The wrapper can show `fallback` while the model finishes mounting.
+During server rendering on React 19+ with [`mode: 'ssr'`](/api/view-models/view-models-config#mode), the hook passes the mount promise to [`use()`](https://react.dev/reference/react/use). This suspends rendering before the wrapper can show `fallback`. Wrap the tree in [`Suspense`](https://react.dev/reference/react/Suspense) to show loading UI while the server waits. On React 18, the wrapper can render its own `fallback` for a pending `ViewModel`.
 
 Example:   
 ```tsx{5,12,13,14}
@@ -171,7 +171,7 @@ Additional React component anchors for the same VM instance.
 When you pass anchor components here, `useViewModel(AnchorComponent)` will return this VM when the connected component is mounted.  
 Useful when multiple components need to access the same ViewModel instance.
 
-Anchors are stored in config and passed to the store's [`link()`](/api/view-model-store/interface#link) when the instance is connected via [`define`](/api/view-model-store/interface#define-config).
+The default store calls [`link()`](/api/view-model-store/interface#link) with the configured anchors when [`connect()`](/api/view-model-store/interface#connect-instance-config) registers the instance.
 
 Example:
 ```tsx
@@ -266,7 +266,7 @@ export const AnotherComponent = withViewModel(VM, ({ model }) => {
 
 For several instances of the **same** VM class under the **same** parent in unusual remount scenarios, pass an explicit [`id`](#id) per instance.
 
-You can still use `loadable()` from `react-simple-loadable` (or similar) and register the wrapper via [`connect()`](#connectanchor) when you need anchor lookup on the lazy wrapper.
+You can still use `loadable()` from `react-simple-loadable` (or similar) and register the wrapper via [`connect()`](#connect-anchor) when you need anchor lookup on the lazy wrapper.
 
 On **React 19+** with [`mode: 'ssr'`](/api/view-models/view-models-config#mode), a [`Suspense`](https://react.dev/reference/react/Suspense) boundary handles async mounting on the server. During hydration the wrapper first renders the server view, then checks client readiness after commit. On **React 18** use [`fallback`](#fallback) or check `isMounted` directly.
 
