@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { autorun } from 'mobx';
 import { ViewModelBase, ViewModelStoreBase, type ViewModelSimple } from 'mobx-view-model';
-import { StrictMode, Suspense, useState } from 'react';
+import { StrictMode, Suspense, useLayoutEffect, useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ViewModelsProvider } from '../components/index.js';
 import { useCreateViewModel } from './use-create-view-model.js';
@@ -195,4 +195,196 @@ test('records a payload changed by a render-phase update before deferred binding
   await act(async () => view.rerender(<Page initialPayload={first} payload={first} />));
   expect(screen.getByTestId('value').textContent).toBe('first');
   expect(vm.setPayload.mock.calls.map(([payload]) => payload)).toEqual([second, first]);
+});
+
+test.each(['local', 'store'])('a %s simple VM sees a payload batched with its own refresh', source => {
+  const applied: string[] = [];
+  class Label {
+    value = '';
+    setPayload({ value }: Payload) {
+      this.value = value;
+      applied.push(value);
+    }
+  }
+  const last = { value: 'C' };
+  const Consumer = ({ payload }: { payload: Payload }) => {
+    const [override, setOverride] = useState<Payload>();
+    const next = override ?? payload;
+    const model = useCreateViewModel(Label, next);
+    useLayoutEffect(() => {
+      if (payload.value === 'B') setOverride(last);
+    }, [payload]);
+    return <span>{next.value}/{model.value}</span>;
+  };
+  const store = new ViewModelStoreBase();
+  const tree = (value: string) => {
+    const child = <Consumer payload={{ value }} />;
+    return source === 'store' ? <ViewModelsProvider value={store}>{child}</ViewModelsProvider> : child;
+  };
+  const view = render(tree('A'));
+  view.rerender(tree('B'));
+  expect(view.container.textContent).toBe('C/C');
+  expect(applied).toEqual(['A', 'B', 'C']);
+});
+
+test.each(['plain', 'inline', 'mixed'])('sibling hooks keep separate %s payloads during a refresh', shape => {
+  const applied: string[] = [];
+  let renders = 0;
+  class Label {
+    value = '';
+    setPayload({ value }: Payload & { callback?: () => string }) {
+      this.value = value;
+      applied.push(value);
+    }
+  }
+  const Consumer = ({ value }: Payload) => {
+    if (++renders > 10) throw new Error('Payload update loop');
+    const [override, setOverride] = useState<string>();
+    const next = override ?? value;
+    const first = useCreateViewModel(Label, shape === 'inline'
+      ? { value: next, callback: () => next }
+      : { value: next });
+    const second = useCreateViewModel(Label, shape === 'plain'
+      ? { value }
+      : { value, callback: () => value });
+    useLayoutEffect(() => {
+      if (value === 'B') setOverride('C');
+    }, [value]);
+    return <span>{first.value}/{second.value}</span>;
+  };
+  const view = render(<Consumer value="A" />);
+  view.rerender(<Consumer value="B" />);
+  expect(view.container.textContent).toBe('C/B');
+  expect(applied).toEqual(['A', 'A', 'B', 'B', 'C']);
+  expect(renders).toBe(4);
+  view.rerender(<Consumer value="D" />);
+  expect(view.container.textContent).toBe('C/D');
+  expect(applied.slice(5)).toEqual(['C', 'D']);
+});
+
+test('a batched change in nested data needs no extra render for an inline callback', () => {
+  const applied: string[] = [];
+  let renders = 0;
+  class Label {
+    value = '';
+    setPayload({ data }: { data: Payload; callback: () => string }) {
+      this.value = data.value;
+      applied.push(data.value);
+      if (applied.length > 5) throw new Error('Payload update loop');
+    }
+  }
+  const Consumer = ({ value }: Payload) => {
+    const [override, setOverride] = useState<string>();
+    const model = useCreateViewModel(Label, {
+      data: { value: override ?? value }, callback: () => value,
+    });
+    renders++;
+    useLayoutEffect(() => {
+      if (value === 'B') setOverride('C');
+    }, [value]);
+    return <span>{model.value}</span>;
+  };
+  const view = render(<Consumer value="A" />);
+  view.rerender(<Consumer value="B" />);
+  expect(view.container.textContent).toBe('C');
+  expect(applied).toEqual(['A', 'B', 'C']);
+  expect(renders).toBe(4);
+});
+
+test('a new external payload still reaches setPayload when its fields are equal', () => {
+  const applied: Payload[] = [];
+  class Label {
+    setPayload(payload: Payload) { applied.push(payload); }
+  }
+  const Consumer = ({ payload }: { payload: Payload }) => {
+    useCreateViewModel(Label, payload);
+    return null;
+  };
+  const first = { value: 'A' };
+  const second = { value: 'A' };
+  const view = render(<Consumer payload={first} />);
+  view.rerender(<Consumer payload={second} />);
+  expect(applied).toEqual([first, second]);
+  expect(applied[1]).toBe(second);
+});
+
+test('a refresh does not read unused payload getters', () => {
+  const read = vi.fn(() => 'unused');
+  class Label {
+    value = '';
+    setPayload({ value }: Payload & { unused: string }) { this.value = value; }
+  }
+  const Consumer = ({ value }: Payload) => {
+    const model = useCreateViewModel(Label, { value, get unused() { return read(); } });
+    return <span>{model.value}</span>;
+  };
+  const view = render(<Consumer value="A" />);
+  view.rerender(<Consumer value="B" />);
+  expect(view.container.textContent).toBe('B');
+  expect(read).not.toHaveBeenCalled();
+});
+
+test('a changing render counter cannot start a refresh loop', () => {
+  let renders = 0;
+  class Label {
+    value = '';
+    setPayload({ value }: Payload & { sequence: number }) { this.value = value; }
+  }
+  const Consumer = ({ value }: Payload) => {
+    if (++renders > 10) throw new Error('Payload update loop');
+    const model = useCreateViewModel(Label, { value, sequence: renders });
+    return <span>{model.value}</span>;
+  };
+  const view = render(<Consumer value="A" />);
+  view.rerender(<Consumer value="B" />);
+  view.rerender(<Consumer value="C" />);
+  expect(view.container.textContent).toBe('C');
+  expect(renders).toBeLessThanOrEqual(7);
+});
+
+test('an interrupted refresh cannot apply an uncommitted payload', async () => {
+  const applied: string[] = [];
+  class Label {
+    value = '';
+    setPayload({ value }: Payload) { this.value = value; applied.push(value); }
+  }
+  const pending = new Promise<void>(() => {});
+  const Consumer = ({ value }: Payload) => {
+    const [suspend, setSuspend] = useState(false);
+    const next = value === 'B' && suspend ? 'pending' : value;
+    const model = useCreateViewModel(Label, { value: next });
+    useLayoutEffect(() => { if (value === 'B') setSuspend(true); }, [value]);
+    if (next === 'pending') throw pending;
+    return <span>{model.value}</span>;
+  };
+  const tree = (value: string) => <Suspense fallback="waiting"><Consumer value={value} /></Suspense>;
+  const view = render(tree('A'));
+  await act(async () => view.rerender(tree('B')));
+  expect(applied).toEqual(['A', 'B']);
+  await act(async () => view.rerender(tree('C')));
+  expect(view.container.textContent).toBe('C');
+  expect(applied).toEqual(['A', 'B', 'C']);
+});
+
+test('StrictMode keeps a batched change and the next external payload', () => {
+  const applied: string[] = [];
+  class Label {
+    value = '';
+    setPayload({ value }: Payload) { this.value = value; applied.push(value); }
+  }
+  const Consumer = ({ value }: Payload) => {
+    const [ready, setReady] = useState(false);
+    const next = value === 'B' && ready ? 'C' : value;
+    const model = useCreateViewModel(Label, { value: next });
+    useLayoutEffect(() => { if (value === 'B') setReady(true); }, [value]);
+    return <span>{model.value}</span>;
+  };
+  const tree = (value: string) => <StrictMode><Consumer value={value} /></StrictMode>;
+  const view = render(tree('A'));
+  applied.length = 0;
+  view.rerender(tree('B'));
+  expect(view.container.textContent).toBe('C');
+  view.rerender(tree('D'));
+  expect(view.container.textContent).toBe('D');
+  expect(applied).toEqual(['B', 'C', 'D']);
 });

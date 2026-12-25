@@ -31,6 +31,12 @@ The store resolves the registration key through `generateId()` before any resour
 
 Keep [`ViewModelsProvider.value`](/react/api/view-models-provider) stable while the component is mounted. To switch stores, remount the provider subtree. See [concurrent rendering](/react/api/with-view-model#concurrent-mode) for cleanup timing without a store.
 
+### Updating a simple model
+
+When a [`ViewModelSimple`](/api/view-models/view-model-simple) implements `setPayload`, the hook applies a new payload at commit and refreshes the component so it can read plain fields. Pass a stable payload reference to skip this work when the input is unchanged.
+
+If a layout effect changes state during that refresh, the hook checks for changes in the payload's own enumerable data fields and one level of nested fields. It permits one follow-up update. For changes that affect only a callback or deeply nested data, include a top-level value such as a revision number so the hook can distinguish the change from an inline object created on every render.
+
 ::: tip SSR
 With [`viewModelsConfig.mode = 'ssr'`](/api/view-models/view-models-config#mode) on **React 19+**, the server waits for an async `mount()` or `willMount()` with React [`use()`](https://react.dev/reference/react/use). Wrap the tree in [`Suspense`](https://react.dev/reference/react/Suspense) to show loading UI while the server waits.
 

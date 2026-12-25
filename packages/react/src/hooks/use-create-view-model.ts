@@ -59,11 +59,18 @@ export function observeSimplePayload(model: VmInstance) {
   atom.reportObserved();
 }
 
+// Multiple direct hooks can refresh the same component in one commit. If
+// one needs a follow-up, the others must also ignore their inline objects
+// on that render. This token never holds a component, payload or VM.
+type RefreshBatch = { followUp?: RefreshBatch };
+let queuedRefresh: RefreshBatch | undefined;
+
 type Cache = {
   vm: VmInstance;
   appliedPayload: any;
   appliedProps?: any;
-  skipForcedCommit?: boolean;
+  pendingRefresh?: RefreshBatch;
+  lastRefresh?: RefreshBatch;
   bindAfterCommit?: boolean;
   serverMount?: PromiseLike<void>;
   isSSR: boolean;
@@ -73,6 +80,26 @@ type Cache = {
     getSnapshot: () => boolean;
   };
 };
+
+// Inline callbacks and objects change identity even on our own refresh.
+// Check data fields, including one level of nested options. Avoid invoking
+// getters or walking an arbitrary (possibly cyclic) object graph.
+function changedDuringRefresh(a: unknown, b: unknown, depth = 2): boolean {
+  if (Object.is(a, b)) return false;
+  if (a == null || b == null || typeof a !== typeof b) return true;
+  if (typeof a !== 'object') return typeof a !== 'function';
+  if (!depth) return false;
+  const keys = Object.keys(b);
+  if (keys.length !== Object.keys(a).length) return true;
+  for (const key of keys) {
+    const before = Object.getOwnPropertyDescriptor(a, key);
+    if (!before) return true;
+    const after = Object.getOwnPropertyDescriptor(b, key);
+    if (!after || !('value' in before && 'value' in after)) continue;
+    if (changedDuringRefresh(before.value, after.value, depth - 1)) return true;
+  }
+  return false;
+}
 
 const bindModel = (
   instance: VmInstance,
@@ -84,6 +111,28 @@ const bindModel = (
     instance.setPayload?.(payload);
   }
 };
+
+// Return true when a plain model may need a non-observer consumer to refresh.
+function commitPayload(state: Cache, payload: any, parent: VmInstance | null | undefined) {
+  const model = state.vm;
+  if (state.bindAfterCommit) {
+    state.bindAfterCommit = false;
+    if (isViewModel(model)) {
+      // Keep preloaded data when the consumer did not supply a payload.
+      if (payload !== emptyObject && !Object.is(model.payload, payload)) model.setPayload(payload);
+    } else {
+      runInAction(() => bindModel(model, payload, parent));
+    }
+  } else {
+    if (!model.setPayload || Object.is(state.appliedPayload, payload)) return false;
+    model.setPayload(payload);
+  }
+  state.appliedPayload = payload;
+  if (!isViewModelSimple(model)) return false;
+  viewModelPayloadVersions.set(model, (viewModelPayloadVersions.get(model) ?? 0) + 1);
+  payloadAtoms.get(model)?.reportChanged();
+  return true;
+}
 
 const mountLifecycle = (instance: VmInstance) =>
   (isViewModel(instance) && instance.isMounted
@@ -167,8 +216,32 @@ export function useCreateViewModel(
 ) {
   const store = useContext(ViewModelsContext);
   // Direct consumers may render plain fields outside of an observer.
-  const refresh = useReducer(incrementRevision, 0);
-  return useViewModelState(store, VM, payload, rawCfg, props, refresh).vm;
+  const [revision, refresh] = useReducer(incrementRevision, 0);
+  const batch = queuedRefresh;
+  const commit: typeof commitPayload = (state, next, parent) => {
+    const updating = state.pendingRefresh;
+    if (updating) {
+      if (queuedRefresh === updating) queuedRefresh = undefined;
+      state.pendingRefresh = undefined;
+    }
+    // Allow a batched layout update to win, then stop. A value derived
+    // from the render itself must not schedule an endless chain.
+    if (batch && state.lastRefresh?.followUp === batch) {
+      state.lastRefresh = undefined;
+      if (updating || !changedDuringRefresh(state.appliedPayload, next)) return false;
+    }
+    if (updating) {
+      state.lastRefresh = updating;
+      if (state.appliedProps === props && !changedDuringRefresh(state.appliedPayload, next)) return false;
+    }
+    if (!commitPayload(state, next, parent)) return false;
+    state.appliedProps = props;
+    state.pendingRefresh = queuedRefresh ??= {};
+    if (updating) updating.followUp = state.pendingRefresh;
+    refresh();
+    return true;
+  };
+  return useViewModelState(store, VM, payload, rawCfg, props, commit, revision).vm;
 }
 
 // The HOC also needs the current store for its custom React hook.
@@ -178,7 +251,8 @@ export function useViewModelState(
   payload: any = emptyObject,
   rawCfg?: any,
   props?: any,
-  refresh?: [number, () => void],
+  commit: typeof commitPayload = commitPayload,
+  revision?: number,
 ) {
   const parentViewModel = useContext(ActiveViewModelContext);
   const cache = useRef<Cache | null>(null);
@@ -233,7 +307,6 @@ export function useViewModelState(
     return {
       vm: model,
       appliedPayload: payload,
-      appliedProps: props,
       bindAfterCommit,
       serverMount: isClient ? undefined : mountLifecycle(model),
       isSSR,
@@ -260,40 +333,9 @@ export function useViewModelState(
   usePendingOwner(cache, model);
 
   // Defer mutations of an existing VM until React commits this render.
-  // The initial render already binds the payload when the VM is created.
   useCommitEffect(() => {
-    // Include revision in dependencies so even a stable payload clears the
-    // forced-render guard before the next external update.
-    if (state.skipForcedCommit) {
-      state.skipForcedCommit = false;
-      if (state.appliedProps === props) return;
-    }
-    if (state.bindAfterCommit) {
-      state.bindAfterCommit = false;
-      if (isViewModel(model)) {
-        // Keep preloaded data when the consumer did not supply a payload.
-        if (payload !== emptyObject && !Object.is(model.payload, payload)) model.setPayload(payload);
-      } else {
-        runInAction(() => bindModel(model, payload, parentViewModel));
-      }
-    } else {
-      if (!model.setPayload || Object.is(state.appliedPayload, payload)) return;
-      model.setPayload(payload);
-    }
-    state.appliedPayload = payload;
-    state.appliedProps = props;
-    if (isViewModelSimple(model)) {
-      viewModelPayloadVersions.set(
-        model,
-        (viewModelPayloadVersions.get(model) ?? 0) + 1,
-      );
-      payloadAtoms.get(model)?.reportChanged();
-      if (refresh) {
-        state.skipForcedCommit = true;
-        refresh[1]();
-      }
-    }
-  }, [payload, refresh?.[0]]);
+    commit(state, payload, parentViewModel);
+  }, [payload, revision]);
 
   // Bind a reused VM before mount() starts work from its committed payload.
   useCommitEffect(state.mount, EMPTY_ARR);
