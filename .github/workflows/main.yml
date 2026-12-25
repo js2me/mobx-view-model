@@ -45,6 +45,9 @@ jobs:
       - name: Core and React tests with MobX 7
         run: pnpm --filter mobx-view-model --filter mobx-view-model-react test
 
+      - name: React 18 and 19 regressions with MobX 7
+        run: pnpm --filter './tests/react-regressions/*' exec vitest run --config vitest.config.ts
+
       - name: Solid tests with MobX 7
         run: pnpm --filter mobx-view-model-solid test
 

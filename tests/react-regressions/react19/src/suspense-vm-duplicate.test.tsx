@@ -27,7 +27,6 @@ class ViewModelBaseMock<
       id: params?.id ?? '1',
       payload: params?.payload as Payload,
     });
-    makeObservable(this);
   }
 }
 
@@ -42,7 +41,7 @@ class RouteStore {
 
   constructor() {
     makeObservable(this, {
-      currentRoute: observable.ref,
+      currentRoute: observable,
       navigate: action,
     });
   }

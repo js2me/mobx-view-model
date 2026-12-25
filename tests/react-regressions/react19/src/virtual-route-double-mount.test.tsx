@@ -27,7 +27,6 @@ class ViewModelBaseMock<
       id: params?.id ?? '1',
       payload: params?.payload as Payload,
     });
-    makeObservable(this);
   }
 }
 
@@ -45,7 +44,7 @@ class VirtualRoute {
 
   constructor() {
     makeObservable(this, {
-      status: observable.ref,
+      status: observable,
       isOpened: computed,
       isOpening: computed,
       open: action,

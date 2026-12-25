@@ -1,4 +1,3 @@
-import { makeObservable } from 'mobx';
 import {
   ViewModelBase,
   ViewModelStoreBase,
@@ -26,7 +25,6 @@ class TestViewModel<
 > extends ViewModelBase<Payload, Parent> {
   constructor(params?: Partial<ViewModelParams<Payload, Parent>>) {
     super({ ...params, id: params?.id ?? 'test', payload: params?.payload as Payload });
-    makeObservable(this);
   }
 }
 

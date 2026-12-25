@@ -1,4 +1,3 @@
-import { makeObservable } from 'mobx';
 import {
   ViewModelBase,
   ViewModelStoreBase,
@@ -31,7 +30,6 @@ class TestViewModel<
       id: params?.id ?? 'test',
       payload: params?.payload as Payload,
     });
-    makeObservable(this);
   }
 }
 
