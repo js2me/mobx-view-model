@@ -12,6 +12,7 @@
 | `model/inspection/` | Safe reads, collection adapters, value types and previews |
 | `model/devtools-window.ts` and `model/window/` | Popup state, retained layout, geometry and mouse gestures |
 | `model/connection/` | Store observation for core 8–11; standalone discovery for 8.10.1 and 9–11; core 8.0.0 uses explicit `connect` |
+| `model/session/` | Store selection, viewport reads, serializable row metadata and command dispatch for remote views |
 | `ui/` | Views, their ViewModels, DOM measurement, scrollbars and the React renderer |
 
 Views choose and render React components. ViewModels expose state and commands; the content ViewModel exposes the visible rows and offsets without constructing React elements. Layout calculations are independent of the DOM. Popup and trigger ViewModels compose a shared mouse gesture model instead of duplicating document listeners.
@@ -26,10 +27,25 @@ Popup ViewModels own their DOM listeners and dispose them through `unmountSignal
 
 The two core configuration symbols remain independent. Only their store creation hooks are observed; devtools never replaces a host factory or copies defaults between core versions.
 
+## Chrome extension
+
+`src/inspector.ts` is a separate ESM and CommonJS entry with its own declarations. `DevtoolsSession` keeps a `DevtoolsInspector` per selected source, so two stores can have the same VM IDs and independent expansion, drafts and watch histories. `StoreDiscovery` combines explicit registrations, the standalone popup, Vite's registry and core hooks by object identity. The popup registers its current inspector and marks its own UI store as internal.
+
+The npm inspector imports MobX from the application’s dependencies and preserves its configuration. The extension bundles its own MobX in `page.js` and isolates that copy when the inspected page uses an incompatible runtime.
+
+The application context retains live objects and executes row operations. `InspectorRequest` and `InspectorSnapshot` carry the viewport, suggestions, display settings and actions between the page and the React panel. Each action checks the row index and identity before execution. The panel serializes requests, coalesces viewport changes and drops requests from earlier navigations. It writes copied text to the clipboard and keeps preferences in its own origin.
+
+Both surfaces share one React panel and one bundled inspector per page. DevTools uses `inspectedWindow.eval`. HTTP and HTTPS host permissions let the visible side panel connect without a toolbar action. The side panel checks the main document ID when the active tab, its loading status or site permissions change. It pins `scripting.executeScript` calls to that document, so a same-document route change preserves drafts and a reload cannot receive edits from the previous page.
+
+For older cores without `getStores()`, both panels share one subscription per creation hook. The last reader disconnects the subscription. Previously discovered stores remain available through weak references while the application still owns them.
+
+Each surface owns a separate `DevtoolsSession` and sends a fresh token on connection. Hiding a panel calls `suspend()` to release subscriptions and retain search, expansion and watched keys in a weak map. Leaving the document or exceeding the idle timeout disposes the session. The panel requests new snapshots while visible. The page contains no polling loop.
+
 ## Checks
 
 - `pnpm --filter mobx-view-model-devtools check` runs the package's Biome rules and TypeScript check.
 - `pnpm --filter mobx-view-model-devtools test` covers editing, history, disposal, VM nesting and window geometry.
+- `pnpm test:extension` builds the unpacked extension and exercises the toolbar action, side panel and DevTools tab in Chromium.
 - `pnpm test:e2e` builds the packages and exercises the published bundles: core compatibility, search, editing, settings, layout, keyboard interaction and visual snapshots.
 
 ## Large-store inspection

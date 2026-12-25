@@ -106,3 +106,35 @@ describe('resolveComputedProducerForEdit', () => {
     });
   });
 });
+
+it('copies sparse arrays without filling holes or reading siblings', () => {
+  class Model {
+    constructor() {
+      makeObservable(this, { values: computed });
+    }
+    get values() {
+      const values = new Array<number>(4);
+      values[2] = 1;
+      Object.defineProperty(values, 'unused', {
+        get() {
+          throw new Error('unexpected read');
+        },
+      });
+      return values;
+    }
+  }
+  const host = new Model();
+  const item = asPropertyListItemChain(
+    createPropertyListItemChain([
+      { property: 'values', host },
+      { property: '2', host: host.values },
+    ]),
+  );
+  const target = resolveComputedProducerForEdit(item, 7);
+  if (!target || !('value' in target)) throw new Error('Missing snapshot');
+  const copy = target.value as number[];
+  expect(Array.isArray(copy)).toBe(true);
+  expect(copy.length).toBe(4);
+  expect(0 in copy).toBe(false);
+  expect(copy[2]).toBe(7);
+});

@@ -1,0 +1,24 @@
+{
+  "name": "mobx-view-model-chrome-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "clean": "rimraf dist",
+    "check": "biome check src tests build.mjs playwright.config.ts && tsc --noEmit",
+    "build": "tsc --noEmit && node build.mjs",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@gravity-ui/icons": "^2.18.0",
+    "@playwright/test": "1.63.0",
+    "@types/chrome": "^0.3.10",
+    "@types/react": "^18.3.23",
+    "@types/react-dom": "^18.3.7",
+    "mobx": "^6.15.0 || ^7.0.0",
+    "mobx-v7": "npm:mobx@7.1.8",
+    "mobx-view-model": "workspace:*",
+    "mobx-view-model-devtools": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

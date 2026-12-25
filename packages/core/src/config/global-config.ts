@@ -1,5 +1,4 @@
-import { createPubSub } from 'yummies/complex';
-import type { ViewModelStore } from '../view-model/view-model.store.js';
+import { createStoreHooks } from './store-hooks.js';
 import type { ViewModelsConfig } from './types.js';
 import { mergeVMConfigs } from './utils/merge-vm-configs.js';
 import { isViewModelSimpleClass } from '../utils/typeguards.js';
@@ -40,9 +39,7 @@ globalThis[_internals.marker] ??= {
       vmConfig: mergeVMConfigs(config.vmConfig),
     });
   },
-  hooks: {
-    storeCreate: createPubSub<[ViewModelStore]>(),
-  },
+  hooks: createStoreHooks(),
 }
 
 /**

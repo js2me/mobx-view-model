@@ -13,6 +13,7 @@ import {
 } from '../inspection/collection-like';
 import { isInaccessible } from '../inspection/safe-access';
 import { PropertyListItem } from '../list-item/property-list-item';
+import { VMListItem } from '../list-item/vm-list-item';
 import { formatSearchSegmentKey } from '../search/format-search-key';
 import { PropertyEditPropagation } from './property-edit-propagation';
 import { resolveComputedProducerForEdit } from './resolve-computed-producer';
@@ -20,7 +21,7 @@ import {
   setMapEntryValue,
   setSetEntryValue,
 } from './set-collection-entry-value';
-import { setPropertyValue } from './set-property-value';
+import { propertyWriteMode, setPropertyValue } from './set-property-value';
 
 export interface PropertyEditorHost {
   readonly property: Maybe<string>;
@@ -49,7 +50,7 @@ function formatEditError(error: unknown) {
 const annotations: ObservableAnnotationsArray<PropertyEditor> = [
   [annotation.observableRef, 'editContent'],
   [annotation.observable, 'isEditMode', 'isFunctionCall'],
-  [annotation.computed, 'isEditable', 'editableContent'],
+  [annotation.computed, 'isEditable', 'isReadOnlyGetter', 'editableContent'],
   [action, 'handleChangeEditContent', 'handleEditKeyDown', 'confirmEdit'],
   [
     annotation.actionBound,
@@ -79,13 +80,30 @@ export class PropertyEditor {
     applyObservable(this, annotations);
   }
 
+  get isReadOnlyGetter() {
+    const h = this.host;
+    if (h.property == null || h.collectionEntryKind || h.getPreview)
+      return false;
+    try {
+      return (
+        propertyWriteMode(
+          h.parentListItem.data,
+          h.property,
+          h.parentListItem instanceof VMListItem,
+        ) === 'readonly'
+      );
+    } catch {
+      return true;
+    }
+  }
+
   get isEditable() {
     const host = this.host;
     if (host.isInaccessible || isInaccessible(host.parentListItem.data)) {
       return false;
     }
 
-    if (host.getPreview) {
+    if (host.getPreview || this.isReadOnlyGetter) {
       return false;
     }
 
@@ -193,8 +211,14 @@ export class PropertyEditor {
         this.host.parentListItem.data !== target.receiver
       )
         throw new Error('Function changed while editing; reopen the editor');
-      // biome-ignore lint/security/noGlobalEval: inspector function call args
-      const args = eval(`[${this.editContent.trim()}]`);
+      const input = `[${this.editContent.trim()}]`;
+      let args: unknown[];
+      try {
+        args = JSON.parse(input);
+      } catch {
+        // biome-ignore lint/security/noGlobalEval: inspector function call args on pages allowing expressions
+        args = eval(input);
+      }
       target.fn.apply(target.receiver, args);
       this.cancelEdit();
     } catch (error) {
@@ -205,6 +229,7 @@ export class PropertyEditor {
   }
 
   startEdit() {
+    if (!this.isEditable) return;
     this.isFunctionCall = false;
     this.functionTarget = undefined;
     this.captureMapEditTargets();
@@ -253,13 +278,13 @@ export class PropertyEditor {
     }
 
     const nextValue = !this.host.data;
-    this.commitParsedEdit(nextValue);
+    this.commitParsedEdit(nextValue, true);
   }
 
-  private commitParsedEdit(parsed: unknown): boolean {
+  private commitParsedEdit(parsed: unknown, toggle = false): boolean {
     let result: ReturnType<PropertyEditor['applyParsedEdit']>;
     try {
-      result = this.applyParsedEdit(parsed);
+      result = this.applyParsedEdit(parsed, toggle);
     } catch (error) {
       result = { ok: false, error: formatEditError(error) };
     }
@@ -321,7 +346,10 @@ export class PropertyEditor {
     }
   }
 
-  private applyParsedEdit(parsed: unknown): {
+  private applyParsedEdit(
+    parsed: unknown,
+    toggle: boolean,
+  ): {
     ok: boolean;
     error?: string;
     notifies?: boolean;
@@ -343,19 +371,26 @@ export class PropertyEditor {
       parsed,
     );
 
-    if (producerTarget) {
-      const result = setPropertyValue(
-        producerTarget.host,
-        producerTarget.key,
-        producerTarget.value,
-      );
-
-      if (!result.ok) return result;
-      for (const { entry, value } of producerTarget.identityUpdates ?? [])
-        entry.rebind(value);
+    if (producerTarget && 'notifyOwner' in producerTarget) {
+      const result = this.applyDirectEdit(parsed, toggle);
+      if (result.ok) producerTarget.notifyOwner();
       return result;
     }
+    if (!producerTarget) return this.applyDirectEdit(parsed, toggle);
 
+    const { host, key, value, setGetter } = producerTarget;
+    if (setGetter) setGetter(value);
+    else {
+      const result = setPropertyValue(host, key, value);
+      if (!result.ok) return result;
+    }
+    for (const { entry, value } of producerTarget.identityUpdates ?? [])
+      entry.rebind(value);
+    return { ok: true, notifies: true };
+  }
+
+  private applyDirectEdit(parsed: unknown, toggle: boolean) {
+    const h = this.host;
     if (h.collectionEntryKind === 'map') {
       const key = h.mapEntryKey;
 
@@ -383,7 +418,13 @@ export class PropertyEditor {
       return { ok: false, error: 'Property key is missing' };
     }
 
-    const result = setPropertyValue(h.parentListItem.data, h.property, parsed);
+    const result = setPropertyValue(
+      h.parentListItem.data,
+      h.property,
+      parsed,
+      h.parentListItem instanceof VMListItem,
+      toggle,
+    );
 
     return result;
   }
@@ -397,16 +438,27 @@ export class PropertyEditor {
     if (host.dataType === 'symbol' && content === this.editableContent)
       return host.data;
 
-    if (
-      host.type === 'object' ||
-      host.type === 'array' ||
-      (host.collectionEntryKind != null &&
-        (host.nestedValueType === 'object' || host.nestedValueType === 'array'))
-    ) {
+    // Normal edits must also work on host pages that disallow unsafe-eval.
+    try {
       return JSON.parse(content);
+    } catch (error) {
+      const type = host.collectionEntryKind ? host.nestedValueType : host.type;
+      if (type === 'object' || type === 'array') throw error;
     }
 
-    // biome-ignore lint/security/noGlobalEval: inspector edit field, same as function call args
+    switch (content) {
+      case 'undefined':
+        return undefined;
+      case 'NaN':
+        return Number.NaN;
+      case 'Infinity':
+        return Number.POSITIVE_INFINITY;
+      case '-Infinity':
+        return Number.NEGATIVE_INFINITY;
+    }
+    if (/^-?(0|[1-9]\d*)n$/.test(content)) return BigInt(content.slice(0, -1));
+
+    // biome-ignore lint/security/noGlobalEval: preserve JavaScript expressions where the host allows them
     return eval(`(${content})`);
   }
 }

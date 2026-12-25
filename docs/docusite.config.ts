@@ -324,6 +324,7 @@ export default defineConfig({
           { text: 'Project examples', link: '/other/project-examples' },
           { text: 'Dependent packages', link: '/other/dependent-packages' },
           { text: 'DevTools', link: '/other/dev-tools' },
+          { text: 'Chrome extension privacy policy', link: '/other/chrome-extension-privacy' },
           { text: 'Vite plugin', link: '/other/vite-plugin' },
         ],
       },

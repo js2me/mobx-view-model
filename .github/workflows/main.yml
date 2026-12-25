@@ -82,6 +82,13 @@ jobs:
       - name: React SSR browser navigation
         run: pnpm --filter mobx-view-model-example-ssr-expressjs test:browser
 
+      - name: Test packaged Chrome extension
+        run: |
+          archive=$(python3 .github/scripts/package-chrome-extension.py "$RUNNER_TEMP")
+          export EXTENSION_DIR="$RUNNER_TEMP/chrome-extension"
+          python3 -m zipfile -e "$archive" "$EXTENSION_DIR"
+          pnpm --filter ./packages/chrome-extension test:e2e
+
       - name: DevTools browser regressions
         run: |
           pnpm --filter mobx-view-model-devtools exec playwright test --workers=2
@@ -111,6 +118,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: devtools-browser-diagnostics
-          path: packages/devtools/test-results/
+          path: |
+            packages/devtools/test-results/
+            packages/chrome-extension/test-results/
           if-no-files-found: ignore
           retention-days: 7

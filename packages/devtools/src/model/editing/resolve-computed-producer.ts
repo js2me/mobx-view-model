@@ -1,23 +1,28 @@
 import { untracked } from 'mobx';
 import {
   getCollectionKind,
+  getSetValueAt,
   isMobxObservableMap,
   isMobxObservableSet,
 } from '../inspection/collection-like';
 import { detectPropertyValueType } from '../inspection/detect-property-value-type';
 import type { MapLike, SetLike } from '../inspection/mobx-collection';
 import { PropertyListItem } from '../list-item/property-list-item';
+import { VMListItem } from '../list-item/vm-list-item';
 import {
   hasMobxObject,
-  isMobxComputedProperty,
   isObservableArrayOwner,
+  prepareGetterEdit,
+  propertyWriteNotifies,
 } from './mobx-edit-adapter';
 import type { SetEntryIdentity } from './set-entry-identity';
+import { propertyWriteMode } from './set-property-value';
 
 export type ComputedProducerTarget = {
   host: object;
   key: string;
   value: unknown;
+  setGetter?: (value: unknown) => void;
   identityUpdates?: SetEntryUpdate[];
 };
 
@@ -82,99 +87,152 @@ function applyNestedEdit(
     return new Set(values);
   }
   const head = segment.key;
+  if (!value || typeof value !== 'object' || isLiveOwner(value))
+    throw new Error('Snapshot changed while editing');
+  // Copying descriptors cannot initialize private fields of array subclasses.
+  if (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype)
+    throw new Error('Cannot safely copy a custom array snapshot');
+  const descriptor = Object.getOwnPropertyDescriptor(value, head);
+  if (!descriptor || !('value' in descriptor))
+    throw new Error('Cannot edit a missing property or accessor in a snapshot');
 
-  if (Array.isArray(value)) {
-    // slice preserves sparse entries; copying enumerable properties keeps
-    // custom keys (including an empty key) when editing another array member.
-    const next = Object.assign(value.slice(), value);
-    const nextValue = applyNestedEdit(
-      Reflect.get(value, head),
-      rest,
-      parsed,
-      updates,
-    );
-    if (!Reflect.set(next, head, nextValue)) {
-      throw new Error(`Cannot update array property "${head}"`);
-    }
-    return next;
+  // Copy only the path. Preserve sparse arrays, custom keys and sibling
+  // accessors without invoking getters or inherited setters.
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  descriptors[head].value = applyNestedEdit(
+    descriptor.value,
+    rest,
+    parsed,
+    updates,
+  );
+  const copy = Array.isArray(value)
+    ? []
+    : Object.create(Object.getPrototypeOf(value));
+  return Object.defineProperties(copy, descriptors);
+}
+
+function isLiveOwner(value: object) {
+  return (
+    hasMobxObject(value) ||
+    isObservableArrayOwner(value) ||
+    isMobxObservableMap(value) ||
+    isMobxObservableSet(value) ||
+    (detectPropertyValueType(value) === 'instance' &&
+      getCollectionKind(value) == null)
+  );
+}
+
+function readLiveSegment(value: unknown, part: EditSegment): unknown {
+  if (!value || typeof value !== 'object')
+    throw new Error('Read-only getter snapshot');
+  if (part.kind === 'map')
+    return isMobxObservableMap(value)
+      ? value.get(part.key)
+      : Map.prototype.get.call(value, part.key);
+  if (part.kind === 'set') {
+    if (isMobxObservableSet(value)) return getSetValueAt(value, part.index);
+    let index = 0;
+    for (const entry of Set.prototype.values.call(value))
+      if (index++ === part.index) return entry;
+    throw new Error('Set entry was not found');
   }
+  const descriptor = Object.getOwnPropertyDescriptor(value, part.key);
+  if (descriptor && 'value' in descriptor) return descriptor.value;
+  if (propertyWriteNotifies(value, part.key))
+    return Reflect.get(value, part.key);
+  throw new Error('Read-only getter snapshot');
+}
 
-  if (value !== null && typeof value === 'object') {
-    return {
-      ...(value as Record<string, unknown>),
-      [head]: applyNestedEdit(
-        (value as Record<string, unknown>)[head],
-        rest,
-        parsed,
-        updates,
-      ),
-    };
-  }
-
-  if (rest.length === 0) {
-    return parsed;
-  }
-
-  return value;
+function snapshotTarget(
+  host: object,
+  key: string,
+  mode: PropertyDescriptor | 'computed',
+  displayed: unknown,
+  segments: EditSegment[],
+  parsed: unknown,
+) {
+  const getter =
+    typeof mode === 'object' ? prepareGetterEdit(host, key, mode) : undefined;
+  // A stable alias owns no snapshot. A pinned value also has stable
+  // identity, but must be replaced to notify the override's observers.
+  if (getter?.notifyOwner && getter.value === displayed)
+    return { notifyOwner: getter.notifyOwner };
+  const rootValue = getter
+    ? getter.value
+    : untracked(() => Reflect.get(host, key));
+  const updates: SetEntryUpdate[] = [];
+  const value = applyNestedEdit(rootValue, segments, parsed, updates);
+  return {
+    host,
+    key,
+    value,
+    ...(getter && { setGetter: getter.set }),
+    ...(updates.length ? { identityUpdates: updates } : {}),
+  };
 }
 
 /**
- * Pin the nearest plain computed snapshot on the edited path. Observable
+ * Pin the nearest plain computed or VM getter snapshot on the edited path. Observable
  * values are edited in place, retaining their owner's dependencies. If that
  * owner later creates a new value, its normal recomputation remains authoritative.
  */
 export function resolveComputedProducerForEdit(
   item: PropertyListItem,
   parsed: unknown,
-): ComputedProducerTarget | null {
+): ComputedProducerTarget | { notifyOwner: () => void } | null {
   if (item.property == null) {
     return null;
   }
 
-  const segments = [editSegment(item)];
   let current = item.parentListItem;
+  if (!(current instanceof PropertyListItem)) return null;
+  const target = current;
+  let getterOwner: object | undefined;
+  let producer: ReturnType<typeof snapshotTarget> | null = null;
+  const path: EditSegment[] = [];
+  let direct = false;
 
   while (current instanceof PropertyListItem && current.property != null) {
-    if (
-      hasMobxObject(current.data) ||
-      isObservableArrayOwner(current.data) ||
-      isMobxObservableMap(current.data) ||
-      isMobxObservableSet(current.data)
-    ) {
-      return null;
-    }
-
-    // Class instances have methods and potentially private state. They are
-    // shared owners, not plain snapshots that can be copied into an override.
-    if (
-      detectPropertyValueType(current.data) === 'instance' &&
-      getCollectionKind(current.data) == null
-    )
-      return null;
-
     const host = current.parentListItem.data;
     const key = current.property;
-    if (isMobxComputedProperty(host, key)) {
-      const rootValue = untracked(() => Reflect.get(host, key));
-      const updates: SetEntryUpdate[] = [];
-      const value = applyNestedEdit(rootValue, segments, parsed, updates);
-      return {
-        host,
-        key,
-        value,
-        ...(updates.length ? { identityUpdates: updates } : {}),
-      };
-    }
+    const mode = current.collectionEntryKind
+      ? 'assign'
+      : propertyWriteMode(
+          host,
+          key,
+          current.parentListItem instanceof VMListItem,
+        );
 
-    // An observable field (including observable.ref) owns the value below it.
-    // Editing that value must not pin a computed higher up the inspector tree.
-    if (hasMobxObject(host)) {
-      return null;
+    // Keep walking past live fields and entries. An outer getter may
+    // recreate the owner of the computed we are about to override.
+    direct ||= isLiveOwner(current.data);
+    if (mode === 'assign' || mode === 'observable') {
+      direct ||= hasMobxObject(host);
+      path.unshift(editSegment(current));
+    } else {
+      if (!direct && (typeof mode === 'object' || mode === 'computed')) {
+        producer = snapshotTarget(
+          host,
+          key,
+          mode,
+          current.data,
+          [...path, editSegment(item)],
+          parsed,
+        );
+      } else {
+        let value: unknown = Reflect.get(host, key);
+        for (const part of path) value = readLiveSegment(value, part);
+        if (value !== (getterOwner ?? target.data))
+          throw new Error('Read-only getter snapshot');
+      }
+      // The next getter only needs to reach this owner. Do not replay
+      // an already checked accessor or compare a fresh computed result.
+      getterOwner = host;
+      path.length = 0;
+      direct = true;
     }
-
-    segments.unshift(editSegment(current));
     current = current.parentListItem;
   }
 
-  return null;
+  return producer;
 }

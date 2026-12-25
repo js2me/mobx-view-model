@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "MobX View Models",
+  "minimum_chrome_version": "116",
+  "description": "Inspect stores, watch properties and edit live MobX ViewModels in the Chrome side panel and DevTools.",
+  "permissions": ["activeTab", "scripting", "sidePanel"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "action": { "default_title": "Inspect View Models in the side panel" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "panel.html" },
+  "devtools_page": "devtools.html",
+  "icons": { "128": "icon.png" }
+}

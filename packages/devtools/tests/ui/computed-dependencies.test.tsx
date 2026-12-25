@@ -192,11 +192,17 @@ describe('computed dependency graphs edited through the UI', () => {
         return this.snapshot.nested.count * 10;
       },
     });
-    const ui = inspect(model, ['snapshot', 'nested'], () => [
-      model.snapshot,
-      model.total,
-    ]);
+    const ui = inspect(
+      model,
+      ['snapshot', 'nested'],
+      () => [model.snapshot, model.total],
+      { additionalPaths: [['snapshot']] },
+    );
+    const snapshotRow = ui.rowFor(['snapshot']);
+    expect(snapshotRow.queryByText('(overridden)')).toBeNull();
     await ui.edit('{"count":7}');
+    expect(snapshotRow.getByText('(overridden)')).toBeInTheDocument();
+    expect(ui.row.queryByText('(overridden)')).toBeNull();
     ui.expectApp([{ nested: { count: 7 }, label: 'old' }, 70]);
     await ui.edit('{"count":8}');
     ui.expectApp([{ nested: { count: 8 }, label: 'old' }, 80]);

@@ -8,7 +8,7 @@ import type {
 export async function loadDevtools() {
   const [
     { ViewModelStoreBase, ViewModelBase },
-    { ViewModelDevtools },
+    { ViewModelDevtools, registerDevtoolsSource },
     { action, computed, makeAutoObservable, makeObservable, observable },
   ] = await Promise.all([
     import('mobx-view-model'),
@@ -480,6 +480,7 @@ export async function loadDevtools() {
   register(new DocsDemoCounterVM());
 
   const devtools = ViewModelDevtools.connect(store);
+  const disconnect = registerDevtoolsSource({ name: 'Documentation', store });
   ViewModelDevtools.connectExtras({
     source: 'mobx-view-model-docs',
     environment: 'docs',
@@ -494,6 +495,7 @@ export async function loadDevtools() {
   });
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
+      disconnect();
       devtools.destroy();
       store.clean();
     });

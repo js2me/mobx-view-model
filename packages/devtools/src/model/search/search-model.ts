@@ -66,6 +66,7 @@ const annotations: ObservableAnnotationsArray<InspectorSearch> = [
     'applySuggestion',
     'applySuggestionFromClick',
     'handleSearchInput',
+    'setSearchText',
     'handleSearchInputFocus',
     'handleSearchInputBlur',
     'handleKeyDown',
@@ -216,9 +217,13 @@ export class InspectorSearch {
   };
 
   handleSearchInput = (e: ChangeEvent<HTMLInputElement>) => {
+    this.setSearchText(e.target.value);
+  };
+
+  setSearchText(value: string) {
     const previousSearchText = this.searchText;
     const previousSelectedSuggestion = this.selectedSuggestion;
-    this.searchText = e.target.value;
+    this.searchText = value;
     this.isSuggestionsDismissed = false;
     this.handlePathOwnerSelectionFromInput(
       previousSearchText,
@@ -227,7 +232,7 @@ export class InspectorSearch {
     );
     this.selectedSuggestionIndex = 0;
     this.scheduleSearchTextDebounce();
-  };
+  }
 
   handleSearchInputFocus = (_e: FocusEvent<HTMLInputElement>) => {
     this.isSearchInputFocused = true;

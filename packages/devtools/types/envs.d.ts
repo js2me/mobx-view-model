@@ -1,5 +1,5 @@
 declare interface BuildEnvVariables {
-  version: 'global' | 'default';
+  version: 'global' | 'default' | 'inspector';
   isDev: boolean;
 }
 

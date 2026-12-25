@@ -21,6 +21,7 @@ export const PropertyListItemRender = observer(
   (props: PropertyListItemRenderProps) => {
     const { item } = props;
     const isUpdateHighlighted = usePropertyUpdateHighlight(item);
+    const overrideDescription = item.overrideDescription;
 
     let content: ReactNode = null;
 
@@ -73,6 +74,14 @@ export const PropertyListItemRender = observer(
       >
         <span className={css.propertyContent} onClick={item.handleClick}>
           {content}
+          {item.editor.isReadOnlyGetter && (
+            <span className={css.propertySuffix}> (read-only)</span>
+          )}
+          {overrideDescription && (
+            <span className={css.propertySuffix} title={overrideDescription}>
+              {' (overridden)'}
+            </span>
+          )}
           {item.extraContent ? (
             <span className={css.propertySuffix}>{item.extraContent}</span>
           ) : null}

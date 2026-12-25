@@ -17,7 +17,7 @@ An optional but powerful container for managing ViewModel instances within a Rea
 ## When to Use
 Consider ViewModelStore when your application requires:
 - Access to ViewModels outside the view hierarchy
-- Debugging/devtools inspection capabilities
+- [Inspecting live models and watching property changes in DevTools](/other/dev-tools)
 - Complex dependency injection scenarios
 
 

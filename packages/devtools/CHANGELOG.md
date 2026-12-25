@@ -1,5 +1,50 @@
 # mobx-view-model-devtools
 
+## 0.6.5
+
+### Patch Changes
+
+- 7e4d8d0: Use the DevTools package version in the Chrome extension manifest and release ZIP filename.
+
+## 0.6.4
+
+### Patch Changes
+
+- b2d19a6: Show when editing a getter or a nested value pins a getter override in the popup and Chrome extension. The marker explains that the override applies to the getter result and points to editing the source data for other consumers.
+
+## 0.6.3
+
+### Patch Changes
+
+- 5e67fa3: Support per-instance edits to reactive ViewModel getters. Notify observers on repeated edits to plain object and array snapshots, preserve shared references, and report unsupported snapshot edits.
+
+## 0.6.2
+
+### Patch Changes
+
+- f239699: Fix stale property values, missed watch history entries and computed edits in apps using recent MobX 7 releases. Chrome extension 0.2.2 includes the fix in both panels. The `/inspector` module uses the installed MobX runtime so it can load before a MobX 7 app.
+
+## 0.6.1
+
+### Patch Changes
+
+- 191bb08: Chrome extension 0.2.1 connects the side panel automatically when it opens, when you switch tabs and when you visit another site. Chrome requests HTTP and HTTPS site access for this feature. On older cores, the side panel and DevTools share the live stores discovered by either inspector.
+
+## 0.6.0
+
+### Minor Changes
+
+- 6dfec61: Expose live browser stores through `viewModelsConfig.hooks.getStores()` so inspectors can find stores created before they opened. Add `mobx-view-model-devtools/inspector` with a reusable inspector session and explicit source registration for the Chrome DevTools panel.
+
+  Download the Chrome extension ZIP from **Assets** on the `mobx-view-model-devtools` GitHub release. Extract it and load the folder containing `manifest.json` in `chrome://extensions` to use the side panel or the **View Models** tab in DevTools.
+
+### Patch Changes
+
+- f1ba950: Fix repeated toggles of decorated computed values and keep observable edits in sync with the application when DevTools loads as a standalone script. Allow common value edits on pages that block `unsafe-eval`.
+- Updated dependencies [6dfec61]
+  - mobx-view-model@11.2.0
+  - mobx-view-model-react@11.1.1
+
 ## 0.5.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "mobx-view-model-devtools",
-  "version": "0.5.0",
+  "version": "0.6.5",
   "description": "DevTools for mobx-view-model — inspect and debug ViewModel instances in real time",
   "keywords": [
     "mobx",
@@ -27,6 +27,11 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs",
       "types": "./dist/index.d.ts"
+    },
+    "./inspector": {
+      "types": "./dist/inspector.d.ts",
+      "import": "./dist/inspector.js",
+      "require": "./dist/inspector.cjs"
     }
   },
   "publishConfig": {
@@ -85,6 +90,8 @@
     "jsdom": "^26.1.0",
     "lodash-es": "^4.17.21",
     "mobx-solid": "^0.4.0",
+    "mobx-v6-12": "npm:mobx@6.12.4",
+    "mobx-v7": "npm:mobx@7.0.0",
     "mobx-view-model-solid": "workspace:*",
     "mobx-view-model-v10": "npm:mobx-view-model@10.2.2",
     "mobx-view-model-v8": "npm:mobx-view-model@8.10.1",

@@ -27,7 +27,7 @@ features:
     details: Create and destroy view models on the fly
   - title: DevTools
     icon: 🛠️
-    details: Inspect and debug ViewModel instances in real time (WIP)
+    details: Try the live counter, watch changes and inspect your own app in Chrome or on the page
     link: /other/dev-tools
   - title: Vite Plugin
     icon: ⚡
@@ -41,3 +41,5 @@ features:
     icon: 🌐
     details: Share framework contexts across separately bundled copies of the bindings
 ---
+
+[MobX View Models extension privacy policy](/other/chrome-extension-privacy)

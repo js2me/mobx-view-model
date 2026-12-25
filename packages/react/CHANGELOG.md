@@ -1,5 +1,12 @@
 # mobx-view-model-react
 
+## 11.1.1
+
+### Patch Changes
+
+- Updated dependencies [6dfec61]
+  - mobx-view-model@11.2.0
+
 ## 11.1.0
 
 ### Minor Changes

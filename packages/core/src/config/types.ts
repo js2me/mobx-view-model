@@ -85,6 +85,8 @@ export interface ViewModelsConfig<
     readonly storeCreate: PubSub<
       [viewModelStore: ViewModelStore<AnyViewModel>]
     >;
+    /** Live browser stores for late DevTools connections, when WeakRef is available. */
+    readonly getStores?: () => ViewModelStore<AnyViewModel>[];
   };
   /** [**Documentation**](https://js2me.github.io/mobx-view-model/api/view-models/view-models-config#processviewcomponent) */
   processRender?: (

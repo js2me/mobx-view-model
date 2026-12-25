@@ -1,6 +1,7 @@
 import type { AnyObject } from 'yummies/types';
 import { DevtoolsRenderer } from '../ui/devtools-renderer';
 import { devtoolsLogo } from '../ui/logo';
+import { registerDevtoolsSource } from './connection/store-discovery';
 import { ViewModelStoreObserver } from './connection/view-model-store-observer';
 import type { ViewModelDevtoolsConfig } from './devtools-config';
 import { DevtoolsInspector } from './devtools-inspector';
@@ -40,6 +41,11 @@ export class ViewModelDevtools {
     this.keyboardHandler = new KeyboardHandler(this);
     this.renderer = new DevtoolsRenderer(this);
     this.render();
+    this.abortSignal.addEventListener(
+      'abort',
+      registerDevtoolsSource(this.inspector),
+      { once: true },
+    );
   }
 
   // Public integration API used by the standalone script and Vite plugin.

@@ -1,0 +1,5 @@
+{
+  "root": false,
+  "extends": ["js2me-biome-config/base.json", "js2me-biome-config/lib.json"],
+  "files": { "includes": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts", "*.ts", "build.mjs"] }
+}
