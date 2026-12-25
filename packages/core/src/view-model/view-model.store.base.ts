@@ -76,7 +76,7 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
       else extraIds.set(instance, new Set([config.id]));
     }
     this.viewModels.set(config.id, instance);
-    this.attachVMConstructor(instance, config.id);
+    this.attachVMConstructor(instance, config.id, !previous);
 
     instance.init?.({ ...config, viewModels: this });
   }
@@ -200,14 +200,13 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
       return [vmLookup];
     }
 
-    const viewModelClass = (this.linkedAnchorVMClasses.get(vmLookup as any) ||
-      vmLookup) as Class<T>;
+    // MobX can slice the underlying array without reading each index via its proxy.
+    return this.getClassIds(vmLookup)?.slice() ?? [];
+  }
 
-    const viewModelIds = [
-      ...(this.viewModelIdsByClasses.get(viewModelClass) || []),
-    ];
-
-    return viewModelIds;
+  private getClassIds(lookup: unknown) {
+    const VM = this.linkedAnchorVMClasses.get(lookup) ?? lookup;
+    return this.viewModelIdsByClasses.get(VM as Class<VMBase>);
   }
 
   /**
@@ -218,9 +217,16 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
   getId<T extends VMBase | AnyViewModelSimple>(
     vmLookup: Maybe<ViewModelLookup<T>>,
   ): string | null {
-    const viewModelIds = this.getIds(vmLookup);
-
-    if (viewModelIds.length === 0) return null;
+    // A subclass can override getIds to change the lookup order.
+    let viewModelIds: string[] | undefined;
+    if (this.getIds !== ViewModelStoreBase.prototype.getIds) {
+      viewModelIds = this.getIds(vmLookup);
+    } else {
+      if (!vmLookup) return null;
+      if (typeof vmLookup === 'string') return vmLookup;
+      viewModelIds = this.getClassIds(vmLookup);
+    }
+    if (!viewModelIds?.length) return null;
 
     if (process.env.NODE_ENV !== 'production' && viewModelIds.length > 1) {
       console.warn(
@@ -281,12 +287,18 @@ export class ViewModelStoreBase<VMBase extends AnyViewModel = AnyViewModel>
   /**
    * Indexes the instance id by its class so `get(CartPageVM)` / `useViewModel(CartPageVM)` work.
    */
-  protected attachVMConstructor(model: VMBase | AnyViewModelSimple, modelId = model.id!) {
+  protected attachVMConstructor(
+    model: VMBase | AnyViewModelSimple,
+    modelId = model.id!,
+    isNewKey = false,
+  ) {
     const constructor = (model as any).constructor as Class<any, any>;
     const vmIds = this.viewModelIdsByClasses.get(constructor);
 
     if (vmIds) {
-      if (!vmIds.includes(modelId)) {
+      // connect already checked the map. Scanning here makes a list of N
+      // new siblings of the same class take quadratic time to register.
+      if (isNewKey || !vmIds.includes(modelId)) {
         vmIds.push(modelId);
       }
     } else {

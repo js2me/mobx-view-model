@@ -155,6 +155,56 @@ describe('ViewModelStoreBase', () => {
     }
   });
 
+  it('keeps single lookups reactive without copying or rescanning the class index', () => {
+    class Row { id?: string; }
+    const store = new ViewModelStoreBaseMock();
+    const anchor = {};
+    const config = { VM: Row, anchors: [anchor], payload: {} };
+    const first = store.define({ ...config, id: 'a' });
+    const index = store._viewModelIdsByClasses.get(Row)!;
+    const scans: PropertyKey[] = [];
+    store._viewModelIdsByClasses.set(Row, new Proxy(index, {
+      get(target, key) {
+        if (key === 'includes' || key === 'slice' || key === Symbol.iterator) scans.push(key);
+        return Reflect.get(target, key);
+      },
+    }));
+    const seen: (string | null)[] = [];
+    const dispose = autorun(() => { seen.push(store.getId(anchor)); });
+    try {
+      const second = runInAction(() => store.define({ ...config, id: 'b' }));
+      expect(store.get(Row)).toBe(second);
+      expect(store.get('b')).toBe(second);
+      expect(store.has(anchor)).toBe(true);
+      expect(scans).toEqual([]);
+      runInAction(() => store.connect(first, { ...config, id: 'a' }));
+      const snapshot = store.getIds(anchor);
+      expect(scans.length).toBeGreaterThan(0);
+      expect(snapshot).toEqual(['a', 'b']);
+      snapshot.pop();
+      expect(store.get(anchor)).toBe(second);
+      runInAction(() => store.unmount(second));
+      runInAction(() => store.unmount(first));
+      expect(seen).toEqual(['a', 'b', 'a', null]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('honors custom getIds ordering for single lookups', () => {
+    class FirstStore extends ViewModelStoreBase {
+      override getIds<T extends AnyViewModel | AnyViewModelSimple>(
+        lookup: Maybe<ViewModelLookup<T>>,
+      ) {
+        return super.getIds(lookup).reverse();
+      }
+    }
+    const store = new FirstStore();
+    const first = store.define({ id: 'a', VM: ViewModelBaseMock, payload: {} });
+    store.define({ id: 'b', VM: ViewModelBaseMock, payload: {} });
+    expect(store.get(ViewModelBaseMock)).toBe(first);
+  });
+
   it('re-define after unmount creates a fresh instance', () => {
     const vmStore = new ViewModelStoreBaseMock();
     const first = vmStore.define({

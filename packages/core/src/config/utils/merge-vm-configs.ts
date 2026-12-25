@@ -9,7 +9,7 @@ import type { ViewModelsConfig, ViewModelsRawConfig } from '../types.js';
 export const mergeVMConfigs = (...configs: Maybe<ViewModelsRawConfig>[]) => {
   const result: ViewModelsConfig = {
     ...globalConfig,
-    startViewTransitions: structuredClone(globalConfig.startViewTransitions),
+    startViewTransitions: { ...globalConfig.startViewTransitions },
     observable: {
       viewModels: {
         ...globalConfig.observable.viewModels,
