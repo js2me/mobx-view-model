@@ -49,6 +49,22 @@ export const YourComponent = withViewModel(VM, () =>{
 
 Prefer [`withPropsViewModel`](/react/api/with-props-view-model) for this pattern.
 
+### `memo`
+
+Set `memo: true` to wrap the outer component in [`React.memo`](https://react.dev/reference/react/memo). It defaults to `false`. This helps when a parent renders a long list and only a few rows change.
+
+```tsx
+const Row = withViewModel(RowVM, ({ model }) => (
+  <span>{model.payload.title}</span>
+), { memo: true });
+
+<Row payload={item} />
+```
+
+React compares each prop with `Object.is`. Keep the same `item` reference for unchanged rows. A new object, callback or JSX child on each render defeats the comparison. When React skips the wrapper, it also skips `getPayload` and `reactHook`.
+
+The view still observes MobX data. Context changes, local state and forwarded refs can trigger updates, and [`connect()`](#connectanchor) still registers anchors. Pass the original view function to the HOC so it can apply `observer`.
+
 ### `forwardRef`   
 This parameter wraps the React component with the `React.forwardRef` HOC.  
 It might be helpful if you need to forward a ref to your `View` component.   
@@ -56,11 +72,6 @@ It might be helpful if you need to forward a ref to your `View` component.
 Using this parameter requires `ViewModelProps<YourVM, RefType>` (second generic type `RefType`) to add the `ref` prop type.   
 
 Default: `false`
-
-::: info Better to use custom prop
-This parameter uses `React.forwardRef`, so this is not a good solution for performance.  
-Instead of this parameter you can use a custom prop like `targetInputRef`.
-:::
 
 Examples:   
 
@@ -128,7 +139,7 @@ const Component = withViewModel(YourVM, () => {
 ### `fallback`   
 Component to render if the view model is not ready to render yet (for example while async [`willMount()`](/api/view-models/base-implementation#willmount-void) / `mount()` is in progress and the hook is **not** suspending).
 
-In [`mode: 'ssr'`](/api/view-models/view-models-config#mode) on React 19+, async mount is waited with [`use()`](https://react.dev/reference/react/use) inside [`useCreateViewModel`](/react/api/use-create-view-model) — that suspends **before** this `fallback` can render. Put a [`Suspense`](https://react.dev/reference/react/Suspense) boundary around the tree for loading UI. On React 18 (no `use()`), or in CSR without suspending, this `fallback` is the right loading gate.
+During server rendering on React 19+ with [`mode: 'ssr'`](/api/view-models/view-models-config#mode), the hook passes the mount promise to [`use()`](https://react.dev/reference/react/use). Put [`Suspense`](https://react.dev/reference/react/Suspense) around the tree to show loading UI while the server waits. On the client, `mount()` starts in a layout effect. The wrapper can show `fallback` while the model finishes mounting.
 
 Example:   
 ```tsx{5,12,13,14}
@@ -257,7 +268,7 @@ For several instances of the **same** VM class under the **same** parent in unus
 
 You can still use `loadable()` from `react-simple-loadable` (or similar) and register the wrapper via [`connect()`](#connectanchor) when you need anchor lookup on the lazy wrapper.
 
-[`Suspense`](https://react.dev/reference/react/Suspense) itself is fine — and required for loading UI when [`viewModelsConfig.mode`](/api/view-models/view-models-config#mode) is `'ssr'` on **React 19+**: async `mount()` / `willMount()` is waited via React [`use()`](https://react.dev/reference/react/use) during SSR / hydration, which suspends before HOC [`fallback`](#fallback) can render. On **React 18**, `use()` is unavailable — use [`fallback`](#fallback) (or gate on `isMounted`) instead.
+On **React 19+** with [`mode: 'ssr'`](/api/view-models/view-models-config#mode), a [`Suspense`](https://react.dev/reference/react/Suspense) boundary handles async mounting on the server. During hydration the wrapper first renders the server view, then checks client readiness after commit. On **React 18** use [`fallback`](#fallback) or check `isMounted` directly.
 
 ### Concurrent Mode
 

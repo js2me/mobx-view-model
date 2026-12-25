@@ -458,6 +458,34 @@ describe('withPropsViewModel', () => {
   });
 
   describe('ViewModelSimple', () => {
+    it('memoizes the whole wrapper and only writes the updated row', () => {
+      const updates: string[] = [];
+      const reactHook = vi.fn();
+      const renderView = vi.fn();
+      class Label {
+        text = '';
+        setPayload({ text }: { text: string }) {
+          updates.push(text);
+          this.text = text;
+        }
+      }
+      const Item = withPropsViewModel(Label, ({ model }) => {
+        renderView();
+        return <span>{model.text}</span>;
+      }, { memo: true, reactHook });
+      const list = (text: string) => <><Item text={text} /><Item text="fixed" /></>;
+      const view = render(list('first'));
+      reactHook.mockClear();
+      renderView.mockClear();
+      view.rerender(list('first'));
+      expect(reactHook).not.toHaveBeenCalled();
+      expect(renderView).not.toHaveBeenCalled();
+      view.rerender(list('second'));
+      expect(reactHook).toHaveBeenCalledTimes(1);
+      expect(updates).toEqual(['first', 'fixed', 'second']);
+      expect(view.container.textContent).toBe('secondfixed');
+    });
+
     it('lets the view suspend on new props before committing them to the model', async () => {
       let ready = false;
       let resume!: () => void;
@@ -485,7 +513,7 @@ describe('withPropsViewModel', () => {
       expect(applied).toEqual(['first', 'second']);
     });
 
-    it('applies each update once when React strips a forwarded ref from the props', () => {
+    it.each([false, true])('applies each update once when React strips a forwarded ref (memo %s)', memo => {
       const updates: string[] = [];
       class LabelVM {
         value = '';
@@ -498,7 +526,7 @@ describe('withPropsViewModel', () => {
       const Label = withPropsViewModel(
         LabelVM,
         ({ ref, model }: ViewModelProps<LabelVM, HTMLSpanElement>) => <span ref={ref}>{model.value}</span>,
-        { forwardRef: true },
+        { forwardRef: true, memo },
       );
       const ref = createRef<HTMLSpanElement>();
       const view = render(<Label ref={ref} value="first" />);

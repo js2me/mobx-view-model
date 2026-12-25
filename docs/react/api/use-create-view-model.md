@@ -3,7 +3,7 @@
 <ReactImportDeprecationWarning />
 
 A hook that connects a [ViewModel](/api/view-models/overview) (or `ViewModelSimple`) to the React render tree, providing seamless MobX integration.  
-It is used inside the [`withViewModel()`](/react/api/with-view-model) HOC.  
+It shares its lifecycle implementation with [`withViewModel()`](/react/api/with-view-model).
 
 ## API Signature
 ```tsx
@@ -31,10 +31,12 @@ The store resolves the registration key through `generateId()` before any resour
 
 Keep [`ViewModelsProvider.value`](/react/api/view-models-provider) stable while the component is mounted. To switch stores, remount the provider subtree. See [concurrent rendering](/react/api/with-view-model#concurrent-mode) for cleanup timing without a store.
 
-::: tip SSR  
-With [`viewModelsConfig.mode = 'ssr'`](/api/view-models/view-models-config#mode) on **React 19+**, if `mount()` / `willMount()` returns a Promise, the hook waits for it with React [`use()`](https://react.dev/reference/react/use) during SSR and the first client hydration. Wrap the tree in [`Suspense`](https://react.dev/reference/react/Suspense) for a loading UI — the hook suspends before a parent HOC [`fallback`](/react/api/with-view-model#fallback) can render.
+::: tip SSR
+With [`viewModelsConfig.mode = 'ssr'`](/api/view-models/view-models-config#mode) on **React 19+**, the server waits for an async `mount()` or `willMount()` with React [`use()`](https://react.dev/reference/react/use). Wrap the tree in [`Suspense`](https://react.dev/reference/react/Suspense) to show loading UI while the server waits.
 
-On **React 18**, `use()` is unavailable, so the hook does not wait: the component can render while `isMounted` is still `false`. Use [`withViewModel`](/react/api/with-view-model)'s [`fallback`](/react/api/with-view-model#fallback), or gate on `model.isMounted` when calling this hook directly.
+Client mounting starts in a layout effect after the first render commits. Supply the same initial data on the server and the client. [`withViewModel`](/react/api/with-view-model) handles readiness during hydration. When using the hook directly, decide what to render while `model.isMounted` is false.
+
+On **React 18**, `use()` is unavailable. Use the HOC's [`fallback`](/react/api/with-view-model#fallback) or check `model.isMounted` directly for async models.
 :::
 
 ##  Usage  

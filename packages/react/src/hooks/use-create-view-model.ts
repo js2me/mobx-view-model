@@ -20,10 +20,8 @@ import {
   useLayoutEffect,
   useReducer,
   useRef,
-  useSyncExternalStore,
 } from 'react';
 import type { AnyObject, Class, IsPartial, Maybe } from 'yummies/types';
-import { readySnapshot, subscribeNoop } from '../lib/ready-snapshot.js';
 import { reactUse } from '../lib/react-use.js';
 import {
   ActiveViewModelContext,
@@ -42,7 +40,6 @@ const { emptyObject } = _internals;
 const isProd = process.env.NODE_ENV === 'production';
 
 const incrementRevision = (revision: number) => revision + 1;
-const getServerHydrated = () => false;
 const useCommitEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
@@ -68,7 +65,7 @@ type Cache = {
   appliedProps?: any;
   skipForcedCommit?: boolean;
   bindAfterCommit?: boolean;
-  promise?: PromiseLike<void>;
+  serverMount?: PromiseLike<void>;
   isSSR: boolean;
   mount: () => () => void;
   readiness?: {
@@ -238,14 +235,14 @@ export function useViewModelState(
       appliedPayload: payload,
       appliedProps: props,
       bindAfterCommit,
-      promise: isClient ? undefined : mountLifecycle(model),
+      serverMount: isClient ? undefined : mountLifecycle(model),
       isSSR,
       // Publish registration and synchronous mount in one MobX transaction.
       mount: () => runInAction(() => {
         const firstOwner = acquireVm(model, viewModels, cache, config.id);
         try {
           if (viewModels) commitStagedViewModel(viewModels, config, model);
-          if (firstOwner) state.promise = mountLifecycle(model);
+          if (firstOwner) mountLifecycle(model);
           if (isSSR && isViewModel(model) && model.vm.state === 'mounted') {
             model.vm.state = 'hydrated';
           }
@@ -301,16 +298,10 @@ export function useViewModelState(
   // Bind a reused VM before mount() starts work from its committed payload.
   useCommitEffect(state.mount, EMPTY_ARR);
 
-  if (state.isSSR && typeof reactUse === 'function') {
-    const pending = state.promise;
-    const isHydrated = useSyncExternalStore(
-      subscribeNoop,
-      readySnapshot,
-      getServerHydrated,
-    );
-    if (pending && (!_internals.isClient || !isHydrated)) {
-      reactUse(pending);
-    }
+  // Client mount starts in a layout effect, after hydration commits. Only
+  // server rendering can already have a mount promise at this point.
+  if (state.isSSR && state.serverMount && typeof reactUse === 'function') {
+    reactUse(state.serverMount);
   }
 
   return state;

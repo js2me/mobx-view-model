@@ -15,8 +15,9 @@ type StagedVm = {
 };
 
 type StagedStore = {
-  renderStore: ViewModelStore;
+  renderStore?: ViewModelStore;
   entries: Map<string, StagedVm>;
+  lastId?: string;
   epoch: number;
   sweepScheduled: boolean;
 };
@@ -43,12 +44,17 @@ const stagedVmRegistry: FinalizationRegistry<StagedRegistryEntry> | null =
 export const getRenderPhaseViewModel = <T extends VmInstance>(
   store: ViewModelStore,
   lookup: unknown,
-  entries = stagedStores.get(store)?.entries,
+  staged = stagedStores.get(store),
 ): T | null => {
+  const entries = staged?.entries;
   let vm: VmInstance | undefined;
   if (typeof lookup === 'string') {
     vm = entries?.get(lookup)?.vm;
   } else if (entries?.size) {
+    // A view often looks up the sibling that was just staged. Keep only its
+    // key so a commit, sweep or finalizer cannot leave a stale VM here.
+    const last = staged?.lastId == null ? undefined : entries.get(staged.lastId);
+    if (last && matchesLookup(last, lookup)) return last.vm as T;
     for (const entry of entries.values()) {
       if (matchesLookup(entry, lookup)) {
         vm = entry.vm;
@@ -63,12 +69,13 @@ const matchesLookup = ({ config }: StagedVm, lookup: unknown) =>
 
 const createRenderPhaseStore = (
   store: ViewModelStore,
-  entries: StagedStore['entries'],
+  staged: StagedStore,
 ): ViewModelStore => {
+  const { entries } = staged;
   const methods = {
     __proto__: null,
     get: <T extends VmInstance>(lookup: unknown): T | null =>
-      getRenderPhaseViewModel<T>(store, lookup, entries),
+      getRenderPhaseViewModel<T>(store, lookup, staged),
     has: (lookup: unknown): boolean => methods.get(lookup) != null,
     getIds: (lookup: unknown): string[] => {
       const ids = store.getIds(lookup as any);
@@ -80,7 +87,9 @@ const createRenderPhaseStore = (
       }
       return ids;
     },
-    getId: (lookup: unknown): string | null => methods.getIds(lookup).at(-1) ?? null,
+    getId: (lookup: unknown): string | null => entries.size
+      ? methods.getIds(lookup).at(-1) ?? null
+      : store.getId(lookup as any),
     getAll: <T extends VmInstance>(lookup: unknown): T[] => {
       const instances: T[] = [];
       for (const id of methods.getIds(lookup)) {
@@ -106,10 +115,8 @@ export const stageViewModel = (
 ): StagedVm => {
   let stagedStore = stagedStores.get(store);
   if (!stagedStore) {
-    const entries = new Map<string, StagedVm>();
     stagedStore = {
-      entries,
-      renderStore: createRenderPhaseStore(store, entries),
+      entries: new Map(),
       epoch: 0,
       sweepScheduled: false,
     };
@@ -124,10 +131,11 @@ export const stageViewModel = (
   if (resource) config.data = resource.read(config.id);
   const vm = store.create({
     ...config,
-    viewModels: stagedStore.renderStore,
+    viewModels: stagedStore.renderStore ??= createRenderPhaseStore(store, stagedStore),
   }) as VmInstance;
   const entry = { vm, config, epoch: stagedStore.epoch };
   stagedStore.entries.set(config.id, entry);
+  stagedStore.lastId = config.id;
   stagedVmRegistry?.register(owner, { entries: stagedStore.entries, id: config.id, vm }, vm);
   return entry;
 };

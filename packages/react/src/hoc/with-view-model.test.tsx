@@ -962,6 +962,41 @@ describe('withViewModel', () => {
     expect(first.get('retained')).toBeNull();
   });
 
+  test('memo preserves anchor lookup, provider changes and observed updates', () => {
+    class PageVM extends ViewModelBase {}
+    const first = new ViewModelStoreBase();
+    const second = new ViewModelStoreBase();
+    const value = observable.box('initial');
+    const reactHook = vi.fn();
+    const Anchor = () => null;
+    const Page = withViewModel(PageVM, () => <span>{value.get()}</span>, { memo: true, reactHook });
+    expect(Page.connect(Anchor)).toBe(Page);
+    const Lookup = () => {
+      const model = useViewModel(Page);
+      expect(model).toBeInstanceOf(PageVM);
+      expect(useViewModel(Anchor)).toBe(model);
+      return null;
+    };
+    const tree = (store: ViewModelStore) => (
+      <ViewModelsProvider value={store}>
+        <Page />
+        {store === first && <Lookup />}
+      </ViewModelsProvider>
+    );
+    const view = render(tree(first));
+    expect(first.get(Page)).toBeInstanceOf(PageVM);
+    expect(first.get(Anchor)).toBe(first.get(Page));
+    reactHook.mockClear();
+    view.rerender(tree(first));
+    act(() => runInAction(() => value.set('updated')));
+    expect(view.container.textContent).toBe('updated');
+    expect(reactHook).not.toHaveBeenCalled();
+    view.rerender(tree(second));
+    expect(reactHook.mock.lastCall?.[2]).toBe(second);
+    view.unmount();
+    expect(first.get(Page)).toBeNull();
+  });
+
   describe('payload manipulations', () => {
     test('View should be updated when payload is changed (no touching payload in View)', async () => {
       class VM extends ViewModelBaseMock<{ counter: number }> {}

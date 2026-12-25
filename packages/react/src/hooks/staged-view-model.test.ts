@@ -60,6 +60,28 @@ test('committing shared staged IDs initializes once and does not duplicate looku
   expect(vm.renderStore.getAll(SimpleVM)).toEqual([vm]);
 });
 
+test('a recent class or anchor lookup skips earlier entries and falls back when the latest commits', () => {
+  vi.useFakeTimers();
+  const store = new ViewModelStoreBase();
+  const anchor = {};
+  const readFirst = vi.fn(() => SimpleVM);
+  const first = { ...configFor('first', [anchor]), get VM() { return readFirst(); } };
+  const last = configFor('last', [anchor]);
+  const older = stageViewModel(store, first, {}).vm as SimpleVM;
+  const newer = stageViewModel(store, last, {}).vm;
+  readFirst.mockClear();
+  expect(getRenderPhaseViewModel(store, SimpleVM)).toBe(newer);
+  expect(older.renderStore.get(anchor)).toBe(newer);
+  expect(readFirst).not.toHaveBeenCalled();
+
+  commitStagedViewModel(store, last, newer);
+  expect(older.renderStore.get(SimpleVM)).toBe(older);
+  expect(getRenderPhaseViewModel(store, anchor)).toBe(older);
+  vi.runAllTimers();
+  expect(older.renderStore.get(SimpleVM)).toBe(newer);
+  expect(older.renderStore.getId(anchor)).toBe('last');
+});
+
 test('a scheduled sweep preserves VMs staged after its commit epoch', () => {
   vi.useFakeTimers();
   const store = new ViewModelStoreBase();

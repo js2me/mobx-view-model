@@ -12,6 +12,7 @@ import { observer } from 'mobx-react-lite';
 import {
   createElement,
   forwardRef,
+  memo,
   useContext,
   useSyncExternalStore,
 } from 'react';
@@ -110,6 +111,9 @@ export type WithViewModelReactHook = (
 ) => void;
 
 interface SharedViewModelHocConfig {
+  /** Memoize the outer wrapper with React.memo's shallow prop comparison. */
+  memo?: boolean;
+
   /**
    * Component to render if the view model initialization takes too long
    *
@@ -340,8 +344,11 @@ export function withViewModel(
     (Wrapper as RComponentType).displayName = `withViewModel(${VM.name})`;
   }
 
+  // Register the public component so both lookup and connect() keep working
+  // when React.memo wraps a forwarded ref.
+  const Component = forwardRefMode ? forwardRef(Wrapper) : Wrapper;
   const ConnectVMComponent = (
-    forwardRefMode ? forwardRef(Wrapper) : Wrapper
+    config.memo ? memo(Component) : Component
   ) as VMComponent<typeof VM>;
 
   anchors.push(ConnectVMComponent);

@@ -20,7 +20,7 @@ Below is a **Next.js (Pages Router)** checklist. A working layout lives in [`exa
 
 ## 1. `next.config`
 
-- **`reactStrictMode: false`** — in dev, React Strict Mode double-mounts components. This library creates / mounts VMs during render and cleans them up in effects (`define` / `unmount`), so the extra cycle can **surface bugs** (wrong VM instances or counts). Turn Strict Mode off while debugging SSR if you see that.
+React Strict Mode can replay effects during development. Keep `mount()` and `unmount()` safe to repeat. To isolate the effect of replay while debugging SSR, you can temporarily disable Strict Mode.
 
 ```ts
 import type { NextConfig } from 'next';
@@ -58,7 +58,7 @@ The sample app uses the **Pages** router and imports this bootstrap from a **cli
 
 Put a [`ViewModelStoreBase`](/api/view-model-store/base-implementation) (or custom store) on your app root. If every VM needs `rootStore`, override **`create`** — see [Integration with RootStore](/recipes/integration-with-root-store).
 
-Set [`viewModelsConfig.mode = 'ssr'`](/api/view-models/view-models-config#mode) globally so async mount is waited with React `use()` during SSR / hydration (React 19+). Store-level `vmConfig` does **not** control this — the hook reads only the global `viewModelsConfig.mode`.
+Set [`viewModelsConfig.mode = 'ssr'`](/api/view-models/view-models-config#mode) globally. On React 19+ the server waits for async mount with React `use()`. The hook reads this setting from the global config. Client mounting starts in a layout effect after hydration commits.
 
 Wrap the tree with your context and [`ViewModelsProvider`](/react/api/view-models-provider):
 
@@ -116,7 +116,7 @@ The page module can stay without `'use client'`; pass `initialPayload` into a **
    - **React 18**, or CSR without suspending: use [`withViewModel`](/react/api/with-view-model)'s [`fallback`](/react/api/with-view-model#fallback) (or gate on `isMounted`) so the first server and client paint match.
 5. Deep children: [`useViewModel`](/react/api/use-view-model) + **`observer`**.
 
-**Why the first paint can match:** during the server HTML pass, React does not run `useEffect`. [`useCreateViewModel`](/react/api/use-create-view-model) (and [`withViewModel`](/react/api/with-view-model), which uses it) calls [`define()`](/api/view-model-store/interface#define-config) **during render** and starts `mount()` in the same turn. When mount finishes **synchronously**, `isMounted` becomes `true` and the main view can render immediately. If mount returns a **`Promise`** and global [`mode`](/api/view-models/view-models-config#mode) is `'ssr'` on **React 19+**, the hook waits with React `use()` so SSR / hydration stay aligned — put a **`Suspense`** boundary around that tree for loading UI. On **React 18** (no `use()`), or when not suspending, provide HOC **`fallback`** / gate on `isMounted`.
+On the server, [`useCreateViewModel`](/react/api/use-create-view-model) connects new instances to the store and starts `mount()` during render. A synchronous mount makes the view ready immediately. On React 19+ in SSR mode, [`withViewModel`](/react/api/with-view-model) uses a ready snapshot for the first hydration render so it can reuse completed HTML. Once React commits the tree, the wrapper tracks the client model's readiness and can show [`fallback`](/react/api/with-view-model#fallback) until client mounting finishes.
 
 ---
 
@@ -183,7 +183,7 @@ class PageVM extends ViewModelBase {
 
 Loading UI depends on React version and [`mode`](/api/view-models/view-models-config#mode):
 
-- **`mode: 'ssr'` on React 19+:** wrap with [`Suspense`](https://react.dev/reference/react/Suspense). The hook suspends via `use()` during SSR / hydration, so HOC / global [`fallback`](/react/api/with-view-model#fallback) is **not** shown on that path — the nearest `Suspense` fallback is.
+- On **React 19+** with `mode: 'ssr'`, wrap the tree in [`Suspense`](https://react.dev/reference/react/Suspense). Its fallback handles the server's wait for `mount()`. On the client you can also configure a [`fallback`](/react/api/with-view-model#fallback) for the period after hydration while `mount()` is pending.
 - **React 18**, or when the hook is not suspending: pass a `fallback` in [`withViewModel` config](/react/api/with-view-model#fallback) (or set [`viewModelsConfig.fallbackComponent`](/api/view-models/view-models-config#fallbackcomponent)) until `isMounted` becomes `true`.
 
 ::: tip Same data everywhere
