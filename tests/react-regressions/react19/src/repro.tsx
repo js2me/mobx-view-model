@@ -1,5 +1,5 @@
 import { ViewModelBase, type ViewModelParams } from 'mobx-view-model';
-import { withViewModel, type ViewModelProps } from 'mobx-view-model-react';
+import { OnlyViewModel, withViewModel, type ViewModelProps } from 'mobx-view-model-react';
 
 class VM extends ViewModelBase<{ foo: string }> {
   constructor(params: ViewModelParams<{ foo: string }>) {
@@ -19,3 +19,9 @@ const C = withViewModel(VM, ({ model, label }: BaseProps) => (
 ));
 
 export const reproUsage = <C payload={{ foo: 'x' }} label="ok" />;
+
+export const onlyViewModelUsage = (
+  <OnlyViewModel model={VM} payload={{ foo: 'x' }}>
+    {model => <span>{model.payload.foo}</span>}
+  </OnlyViewModel>
+);

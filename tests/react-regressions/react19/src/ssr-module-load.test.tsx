@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  */
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 test('imports the React bindings without window and mounts during server render', async () => {
   expect(typeof window).toBe('undefined');
@@ -54,7 +54,9 @@ test('streams a VM whose mount suspends after a real server module import', asyn
     }
   }
 
-  const store = new ViewModelStoreBase({});
+  const read = vi.fn((id: string) => id);
+  const store = new ViewModelStoreBase({ resource: { read } });
+  vi.spyOn(store, 'generateId').mockImplementation(({ id }) => `ssr:${id}`);
   const Page = withViewModel(PageVM, () => createElement('span', null, 'Ready'));
   const tree = createElement(
     ViewModelsProvider,
@@ -79,6 +81,10 @@ test('streams a VM whose mount suspends after a real server module import', asyn
     html += decoder.decode();
     expect(html).toContain('Ready');
     expect(html).not.toContain('Loading');
+    const model = store.get(PageVM)!;
+    expect(model.id).toMatch(/^ssr:/);
+    expect(model.vm.data).toBe(model.id);
+    expect(read.mock.calls).toEqual([[model.id]]);
   } finally {
     ready = true;
     finishMount();

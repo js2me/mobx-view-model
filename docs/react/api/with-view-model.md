@@ -49,6 +49,22 @@ export const YourComponent = withViewModel(VM, () =>{
 
 Prefer [`withPropsViewModel`](/react/api/with-props-view-model) for this pattern.
 
+### `memo`
+
+Set `memo: true` to wrap the outer component in [`React.memo`](https://react.dev/reference/react/memo). It defaults to `false`. This helps when a parent renders a long list and only a few rows change.
+
+```tsx
+const Row = withViewModel(RowVM, ({ model }) => (
+  <span>{model.payload.title}</span>
+), { memo: true });
+
+<Row payload={item} />
+```
+
+React compares each prop with `Object.is`. Keep the same `item` reference for unchanged rows. A new object, callback or JSX child on each render defeats the comparison. When React skips the wrapper, it also skips `getPayload` and `reactHook`.
+
+The view still observes MobX data. Context changes, local state and forwarded refs can trigger updates, and [`connect()`](#connect-anchor) still registers anchors. Pass the original view function to the HOC so it can apply `observer`.
+
 ### `forwardRef`   
 This parameter wraps the React component with the `React.forwardRef` HOC.  
 It might be helpful if you need to forward a ref to your `View` component.   
@@ -56,11 +72,6 @@ It might be helpful if you need to forward a ref to your `View` component.
 Using this parameter requires `ViewModelProps<YourVM, RefType>` (second generic type `RefType`) to add the `ref` prop type.   
 
 Default: `false`
-
-::: info Better to use custom prop
-This parameter uses `React.forwardRef`, so this is not a good solution for performance.  
-Instead of this parameter you can use a custom prop like `targetInputRef`.
-:::
 
 Examples:   
 
@@ -104,17 +115,16 @@ If omitted, React [`useId()`](https://react.dev/reference/react/useId) is used (
 ### `reactHook`  
 Function to invoke additional React hooks in the resulting component.   
 
-:::info This React hook calls before everything what happens inside `withViewModel` HOC.
-This can be helpful for preprocessing input data.
-:::
+The wrapper calls `reactHook` after resolving the payload and creating or retrieving the model. Use [`getPayload`](#getpayload) to transform input data. A MobX update can render the observed view without running this wrapper hook again.
 
 Example:   
 ```tsx
 import { ViewModelBase } from "mobx-view-model";
 import { withViewModel, type WithViewModelReactHook } from "mobx-view-model-react";
+import { useDebugValue } from "react";
 
 const useSuperReactHook: WithViewModelReactHook = (props) => {
-  props.foo = 1;
+  useDebugValue(props.payload);
 }
 
 class YourVM extends ViewModelBase {}
@@ -127,9 +137,9 @@ const Component = withViewModel(YourVM, () => {
 ```
 
 ### `fallback`   
-Component to render if the view model is not ready to render yet (for example while async [`willMount()`](/api/view-models/base-implementation#willmount-void) / `mount()` is in progress and the hook is **not** suspending).
+On the client, `mount()` starts in a layout effect. For classes with the [`ViewModel`](/api/view-models/interface) lifecycle, the wrapper can show `fallback` while [`willMount()`](/api/view-models/base-implementation#willmount-void) or `mount()` is pending. The client renders [`ViewModelSimple`](/api/view-models/view-model-simple) immediately, so handle its loading state in the view.
 
-In [`mode: 'ssr'`](/api/view-models/view-models-config#mode) on React 19+, async mount is waited with [`use()`](https://react.dev/reference/react/use) inside [`useCreateViewModel`](/react/api/use-create-view-model) — that suspends **before** this `fallback` can render. Put a [`Suspense`](https://react.dev/reference/react/Suspense) boundary around the tree for loading UI. On React 18 (no `use()`), or in CSR without suspending, this `fallback` is the right loading gate.
+During server rendering on React 19+ with [`mode: 'ssr'`](/api/view-models/view-models-config#mode), the hook passes the mount promise to [`use()`](https://react.dev/reference/react/use). This suspends rendering before the wrapper can show `fallback`. Wrap the tree in [`Suspense`](https://react.dev/reference/react/Suspense) to show loading UI while the server waits. On React 18, the wrapper can render its own `fallback` for a pending `ViewModel`.
 
 Example:   
 ```tsx{5,12,13,14}
@@ -161,7 +171,7 @@ Additional React component anchors for the same VM instance.
 When you pass anchor components here, `useViewModel(AnchorComponent)` will return this VM when the connected component is mounted.  
 Useful when multiple components need to access the same ViewModel instance.
 
-Anchors are stored in config and passed to the store's [`link()`](/api/view-model-store/interface#link) when the instance is connected via [`define`](/api/view-model-store/interface#define-config).
+The default store calls [`link()`](/api/view-model-store/interface#link) with the configured anchors when [`connect()`](/api/view-model-store/interface#connect-instance-config) registers the instance.
 
 Example:
 ```tsx
@@ -252,20 +262,19 @@ export const AnotherComponent = withViewModel(VM, ({ model }) => {
 
 ## `lazy()` and `Suspense`
 
-[`lazy()`](https://react.dev/reference/react/lazy) around a `withViewModel` component is supported when a [`ViewModelStore`](/api/view-model-store/interface) is present (via [`ViewModelsProvider`](/react/api/view-models-provider)). [`useCreateViewModel`](/react/api/use-create-view-model) defers unmount by a microtask and reuses the pending instance if the same VM class remounts under the same parent (typical Suspense remount / new `useId()`), so you do not get duplicate VMs or an observer remount loop.
+[`lazy()`](https://react.dev/reference/react/lazy) works with `withViewModel`. When you use a [`ViewModelsProvider`](/react/api/view-models-provider), [`useCreateViewModel`](/react/api/use-create-view-model) stages new VMs during render and connects them to the store on commit. A retry can reuse a staged or committed instance with the same ID. A new `useId()` identifies a separate instance.
 
 For several instances of the **same** VM class under the **same** parent in unusual remount scenarios, pass an explicit [`id`](#id) per instance.
 
-You can still use `loadable()` from `react-simple-loadable` (or similar) and register the wrapper via [`connect()`](#connectanchor) when you need anchor lookup on the lazy wrapper.
+You can still use `loadable()` from `react-simple-loadable` (or similar) and register the wrapper via [`connect()`](#connect-anchor) when you need anchor lookup on the lazy wrapper.
 
-[`Suspense`](https://react.dev/reference/react/Suspense) itself is fine — and required for loading UI when [`viewModelsConfig.mode`](/api/view-models/view-models-config#mode) is `'ssr'` on **React 19+**: async `mount()` / `willMount()` is waited via React [`use()`](https://react.dev/reference/react/use) during SSR / hydration, which suspends before HOC [`fallback`](#fallback) can render. On **React 18**, `use()` is unavailable — use [`fallback`](#fallback) (or gate on `isMounted`) instead.
+On **React 19+** with [`mode: 'ssr'`](/api/view-models/view-models-config#mode), a [`Suspense`](https://react.dev/reference/react/Suspense) boundary handles async mounting on the server. During hydration the wrapper first renders the server view, then checks client readiness after commit. On **React 18** use [`fallback`](#fallback) or check `isMounted` directly.
 
 ### Concurrent Mode
 
-In concurrent mode, React may discard a render without committing it, which means cleanup effects never run. Since `define()` / `mount()` run during render (required for SSR) and [`unmount`](/api/view-model-store/interface#unmount-instance) runs only in an effect, an orphaned instance can occur for **both** store-backed and no-store paths when a concurrent render is discarded.
+On the client, a hidden or suspended render can keep its VM while other components commit. Store-backed VMs are registered at commit. Without a store, each pending render holds a reference to its VM. When React commits that render, its cleanup effect takes over the reference and releases it on unmount.
 
-**Recommendation:** Prefer patterns that avoid discarded mounts when possible. The no-store path is mainly for simple client-side cases where SSR is not needed; a store alone does not give full concurrent-mode safety.
-
+For a render discarded before commit without a store, `FinalizationRegistry` releases the reference when the hook owner is garbage-collected. The timing is nondeterministic. Without this API, a timer releases each pending reference after 10 seconds. Committing a hidden React 19 `Activity` cancels the timer even if its layout effects are deferred. A render that takes longer than the grace period to commit may still lose constructor subscriptions. Start subscriptions that require deterministic teardown in `mount()` and dispose them in `unmount()`.
 
 ## Generic types for your wrapped `ViewModel` in this HOC   
 

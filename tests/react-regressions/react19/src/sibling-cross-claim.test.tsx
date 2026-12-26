@@ -1,4 +1,3 @@
-import { makeObservable } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import {
   ViewModelBase,
@@ -26,7 +25,6 @@ class ViewModelBaseMock<
       id: params?.id ?? '1',
       payload: params?.payload as Payload,
     });
-    makeObservable(this);
   }
 }
 

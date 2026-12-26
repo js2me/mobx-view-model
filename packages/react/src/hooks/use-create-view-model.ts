@@ -3,8 +3,8 @@ import type {
   AnyViewModelSimple,
   ViewModelCreateConfig,
   ViewModelSimple,
-  ViewModelsConfig,
   ViewModelStore,
+  ViewModelsConfig,
 } from 'mobx-view-model';
 import {
   _internals,
@@ -12,15 +12,14 @@ import {
   isViewModelSimple,
   viewModelsConfig,
 } from 'mobx-view-model';
-import { runInAction } from 'mobx';
+import { createAtom, runInAction } from 'mobx';
 import {
   useContext,
   useEffect,
   useId,
   useLayoutEffect,
+  useReducer,
   useRef,
-  useState,
-  useSyncExternalStore,
 } from 'react';
 import type { AnyObject, Class, IsPartial, Maybe } from 'yummies/types';
 import { reactUse } from '../lib/react-use.js';
@@ -29,75 +28,79 @@ import {
   ViewModelsContext,
 } from '../contexts/index.js';
 import {
-  type UnconfirmedCreation,
   acquireVm,
-  confirmCreation,
   registerUnconfirmed,
   releaseVm,
+  usePendingOwner,
 } from './pending-vm-unmount.js';
 import { commitStagedViewModel, stageViewModel } from './staged-view-model.js';
 
 const EMPTY_ARR: any[] = [];
-const { emptyObject, noop } = _internals;
+const { emptyObject } = _internals;
 const isProd = process.env.NODE_ENV === 'production';
 
-const subscribeNoop = () => noop;
-const getClientHydrated = () => true;
-const getServerHydrated = () => false;
+const incrementRevision = (revision: number) => revision + 1;
 const useCommitEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 type VmInstance = AnyViewModel | AnyViewModelSimple;
 /** Internal revision for non-observable ViewModelSimple values. */
 export const viewModelPayloadVersions = new WeakMap<VmInstance, number>();
+const payloadAtoms = new WeakMap<VmInstance, ReturnType<typeof createAtom>>();
+
+/** Invalidate the view's existing MobX observer, including other views of this VM. */
+export function observeSimplePayload(model: VmInstance) {
+  if (!_internals.isClient) return;
+  let atom = payloadAtoms.get(model);
+  if (!atom) {
+    atom = createAtom('ViewModelSimple.payload');
+    payloadAtoms.set(model, atom);
+  }
+  atom.reportObserved();
+}
+
+// Multiple direct hooks can refresh the same component in one commit. If
+// one needs a follow-up, the others must also ignore their inline objects
+// on that render. This token never holds a component, payload or VM.
+type RefreshBatch = { followUp?: RefreshBatch };
+let queuedRefresh: RefreshBatch | undefined;
 
 type Cache = {
   vm: VmInstance;
-  config: ViewModelCreateConfig<any>;
   appliedPayload: any;
   appliedProps?: any;
-  skipForcedCommit?: boolean;
+  pendingRefresh?: RefreshBatch;
+  lastRefresh?: RefreshBatch;
   bindAfterCommit?: boolean;
-  promise?: PromiseLike<void>;
+  serverMount?: PromiseLike<void>;
   isSSR: boolean;
-  fn: () => () => void;
-  creationEntry?: UnconfirmedCreation;
-  staged?: boolean;
+  mount: () => () => void;
+  readiness?: {
+    subscribe: (notify: () => void) => () => void;
+    getSnapshot: () => boolean;
+  };
 };
 
-const instantiateVm = (
-  id: string,
-  VM: Class<any>,
-  payload: any,
-  data: any,
-  rawCfg: any,
-  props: any,
-  viewModels: ViewModelStore | null,
-  parentViewModel: VmInstance | null | undefined,
-  stagedOwner?: object,
-): { instance: VmInstance; config: ViewModelCreateConfig<any> } =>
-  runInAction(() => {
-    const config: ViewModelCreateConfig<any> = {
-      ...rawCfg,
-      id,
-      payload,
-      data,
-      VM,
-      viewModels,
-      parentViewModel,
-      ctx: rawCfg?.ctx ?? emptyObject,
-      props: props ?? rawCfg?.props,
-    };
-    const instance: VmInstance = viewModels
-      ? stagedOwner
-        ? stageViewModel(viewModels, config, stagedOwner)
-        : viewModels.define(config)
-      : (config.factory?.(config) ?? viewModelsConfig.factory(config));
-    if (!viewModels) {
-      instance.init?.({ ...config, viewModels: undefined } as any);
-    }
-    return { instance, config };
-  });
+// Inline callbacks and objects change identity even on our own refresh.
+// Check data fields, including one level of nested options. Avoid invoking
+// getters or walking an arbitrary (possibly cyclic) object graph.
+function changedDuringRefresh(a: unknown, b: unknown, depth = 2): boolean {
+  if (Object.is(a, b)) return false;
+  if (a == null || b == null || typeof a !== typeof b) return true;
+  if (typeof a !== 'object') return typeof a !== 'function';
+  if (!depth) return false;
+  const keys = Object.keys(b);
+  if (keys.length !== Object.keys(a).length) return true;
+  for (const key of keys) {
+    const before = Object.getOwnPropertyDescriptor(a, key);
+    if (!before) return true;
+    const after = Object.getOwnPropertyDescriptor(b, key);
+    if (!after || ('value' in before) !== ('value' in after)) return true;
+    if (before.get !== after.get || before.set !== after.set) return true;
+    if (changedDuringRefresh(before.value, after.value, depth - 1)) return true;
+  }
+  return false;
+}
 
 const bindModel = (
   instance: VmInstance,
@@ -110,24 +113,32 @@ const bindModel = (
   }
 };
 
-const bindLifecycle = (
-  instance: VmInstance,
-  payload: any,
-  parentViewModel: VmInstance | null | undefined,
-) =>
-  runInAction(() => {
-    bindModel(instance, payload, parentViewModel);
-    return isViewModel(instance) && instance.isMounted
-      ? undefined
-      : instance.mount?.();
-  });
+// Return true when a plain model may need a non-observer consumer to refresh.
+function commitPayload(state: Cache, payload: any, parent: VmInstance | null | undefined) {
+  const model = state.vm;
+  if (state.bindAfterCommit) {
+    state.bindAfterCommit = false;
+    if (isViewModel(model)) {
+      // Keep preloaded data when the consumer did not supply a payload.
+      if (payload !== emptyObject && !Object.is(model.payload, payload)) model.setPayload(payload);
+    } else {
+      runInAction(() => bindModel(model, payload, parent));
+    }
+  } else {
+    if (!model.setPayload || Object.is(state.appliedPayload, payload)) return false;
+    model.setPayload(payload);
+  }
+  state.appliedPayload = payload;
+  if (!isViewModelSimple(model)) return false;
+  viewModelPayloadVersions.set(model, (viewModelPayloadVersions.get(model) ?? 0) + 1);
+  payloadAtoms.get(model)?.reportChanged();
+  return true;
+}
 
 const mountLifecycle = (instance: VmInstance) =>
-  runInAction(() =>
-    isViewModel(instance) && instance.isMounted
-      ? undefined
-      : instance.mount?.(),
-  );
+  (isViewModel(instance) && instance.isMounted
+    ? undefined
+    : instance.mount?.()) as PromiseLike<void> | undefined;
 
 export interface UseCreateViewModelConfig<TViewModel extends AnyViewModel>
   extends Pick<
@@ -204,153 +215,137 @@ export function useCreateViewModel(
   rawCfg?: any,
   props?: any,
 ) {
-  const viewModels = useContext(ViewModelsContext);
-  const parentViewModel = useContext(ActiveViewModelContext);
-  const cache = useRef<Cache>(null!);
-  const reactId = useId();
-  const isUpdate = !!cache.current;
-  const [, forceRender] = useState(0);
+  const store = useContext(ViewModelsContext);
+  // Direct consumers may render plain fields outside of an observer.
+  const [revision, refresh] = useReducer(incrementRevision, 0);
+  const batch = queuedRefresh;
+  const commit: typeof commitPayload = (state, next, parent) => {
+    const updating = state.pendingRefresh;
+    if (updating) {
+      if (queuedRefresh === updating) queuedRefresh = undefined;
+      state.pendingRefresh = undefined;
+    }
+    // Allow a batched layout update to win, then stop. A value derived
+    // from the render itself must not schedule an endless chain.
+    if (batch && state.lastRefresh?.followUp === batch) {
+      state.lastRefresh = undefined;
+      if (updating || !changedDuringRefresh(state.appliedPayload, next)) return false;
+    }
+    if (updating) {
+      state.lastRefresh = updating;
+      if (state.appliedProps === props && !changedDuringRefresh(state.appliedPayload, next)) return false;
+    }
+    if (!commitPayload(state, next, parent)) return false;
+    state.appliedProps = props;
+    state.pendingRefresh = queuedRefresh ??= {};
+    if (updating) updating.followUp = state.pendingRefresh;
+    refresh();
+    return true;
+  };
+  return useViewModelState(store, VM, payload, rawCfg, props, commit, revision).vm;
+}
 
-  if (cache.current) {
-    // The VM and its store belong to this fiber for its entire mounted lifetime.
-    // Changing the provider's store requires remounting the subtree.
-    // Don't revive here — this render may still be discarded.
-    // The commit effect reattaches after React confirms the fiber is alive.
-  } else {
+// The HOC also needs the current store for its custom React hook.
+export function useViewModelState(
+  viewModels: ViewModelStore | null,
+  VM: Class<any>,
+  payload: any = emptyObject,
+  rawCfg?: any,
+  props?: any,
+  commit: typeof commitPayload = commitPayload,
+  revision?: number,
+) {
+  const parentViewModel = useContext(ActiveViewModelContext);
+  const cache = useRef<Cache | null>(null);
+  const reactId = useId();
+
+  // Keep the model and store for the lifetime of this fiber. The action also
+  // prevents an observer from subscribing to its own pending store entry.
+  const state: Cache = cache.current ??= runInAction((): Cache => {
     const isClient = _internals.isClient;
     const isSSR = viewModelsConfig.mode === 'ssr';
-    const explicitId = rawCfg?.id as string | null | undefined;
-    const vmId = explicitId ?? (isProd ? reactId : `${reactId}:${VM.name}`);
-    const existing = viewModels?.get(vmId) as VmInstance | null;
-    const vmResource = viewModels?.resource ?? viewModelsConfig.resource;
-    const data = existing
-      ? (existing as { vm?: { data?: any } }).vm?.data
-      : vmResource?.read(vmId);
-
-    const useStaging = isClient && viewModels != null;
-
-    const { instance: model, config } = instantiateVm(
-      vmId,
-      VM,
+    const config: ViewModelCreateConfig<any> = {
+      ...rawCfg,
+      id: rawCfg?.id ?? (isProd ? reactId : `${reactId}:${VM.name}`),
       payload,
-      data,
-      rawCfg,
-      props,
+      data: undefined,
+      VM,
       viewModels,
       parentViewModel,
-      useStaging ? cache : undefined,
-    );
-    const bindAfterCommit = isClient && !!viewModels &&
-      viewModels.get(config.id) === model;
-    if (isClient && !bindAfterCommit) {
-      bindModel(model, payload, parentViewModel);
-    }
-    const lifecycleResult =
-      !isClient
-        ? (bindLifecycle(model, payload, parentViewModel) as
-            | PromiseLike<void>
-            | undefined)
-        : undefined;
-
-    const creationEntry =
-      useStaging || !isClient
-        ? undefined
-        : registerUnconfirmed(model, viewModels);
-
-    cache.current = {
-      vm: model,
-      config,
-      appliedPayload: payload,
-      appliedProps: props,
-      bindAfterCommit,
-      promise: lifecycleResult,
-      isSSR,
-      creationEntry,
-      staged: useStaging || undefined,
-      fn: () => {
-        if (cache.current.creationEntry) {
-          confirmCreation(cache.current.creationEntry);
-          cache.current.creationEntry = undefined;
-        }
-
-        const vm = cache.current.vm;
-
-        if (cache.current.staged) {
-          cache.current.staged = false;
-          commitStagedViewModel(viewModels!, cache.current.config, vm);
-        }
-
-        if (viewModels && isViewModel(vm) && vm.id != null && !viewModels.has(vm.id)) {
-          runInAction(() => {
-            viewModels.define({ ...cache.current.config, factory: () => vm });
-          });
-        }
-
-        acquireVm(vm);
-        const mountResult = mountLifecycle(vm) as
-          | PromiseLike<void>
-          | undefined;
-        if (mountResult) {
-          cache.current.promise = mountResult;
-        }
-
-        const shouldHydrate =
-          isViewModel(vm) && vm.vm.state === 'mounted' && cache.current.isSSR;
-        if (shouldHydrate) {
-          runInAction(() => {
-            vm.vm.state = 'hydrated';
-          });
-        }
-
-        return () => {
-          releaseVm(cache.current.vm, viewModels);
-        };
-      },
+      ctx: rawCfg?.ctx ?? emptyObject,
+      props: props ?? rawCfg?.props,
     };
-  }
+    const resource = viewModels?.resource ?? viewModelsConfig.resource;
+    let bindAfterCommit = false;
+    let model: VmInstance;
 
-  const model = cache.current.vm;
+    if (viewModels) {
+      config.id = viewModels.generateId(config);
+      const existing = viewModels.get(config.id);
+      if (existing) {
+        model = existing;
+        bindAfterCommit = isClient;
+        if (isViewModel(existing)) config.data = existing.vm.data;
+      } else if (isClient) {
+        const entry = stageViewModel(viewModels, config, cache, resource);
+        model = entry.vm;
+        // A second fiber with this ID may suspend and never commit its payload.
+        bindAfterCommit = entry.config !== config;
+      } else {
+        // The server has no commit effects. define() would regenerate the ID.
+        config.data = resource?.read(config.id);
+        model = viewModels.create(config);
+        viewModels.connect(model, config);
+      }
+    } else {
+      config.data = resource?.read(config.id);
+      model = config.factory?.(config) ?? viewModelsConfig.factory(config);
+      bindAfterCommit = isClient && !registerUnconfirmed(model, cache);
+      if (!bindAfterCommit) model.init?.({ ...config, viewModels: undefined });
+    }
+    if (!bindAfterCommit) bindModel(model, payload, parentViewModel);
 
-  useCommitEffect(cache.current.fn, EMPTY_ARR);
+    return {
+      vm: model,
+      appliedPayload: payload,
+      bindAfterCommit,
+      serverMount: isClient ? undefined : mountLifecycle(model),
+      isSSR,
+      // Publish registration and synchronous mount in one MobX transaction.
+      mount: () => runInAction(() => {
+        const firstOwner = acquireVm(model, viewModels, cache, config.id);
+        try {
+          if (viewModels) commitStagedViewModel(viewModels, config, model);
+          if (firstOwner) mountLifecycle(model);
+          if (isSSR && isViewModel(model) && model.vm.state === 'mounted') {
+            model.vm.state = 'hydrated';
+          }
+        } catch (error) {
+          // React never installs the cleanup of an effect that throws.
+          releaseVm(model);
+          throw error;
+        }
+        return () => releaseVm(model);
+      }),
+    };
+  });
+
+  const model = state.vm;
+  usePendingOwner(cache, model);
 
   // Defer mutations of an existing VM until React commits this render.
-  // The initial render already binds the payload when the VM is created.
   useCommitEffect(() => {
-    if (cache.current.skipForcedCommit) {
-      cache.current.skipForcedCommit = false;
-      if (cache.current.appliedProps === props) return;
-    }
-    if (cache.current.bindAfterCommit) {
-      cache.current.bindAfterCommit = false;
-      runInAction(() => bindModel(model, payload, parentViewModel));
-      if (isViewModelSimple(model)) {
-        viewModelPayloadVersions.set(model, (viewModelPayloadVersions.get(model) ?? 0) + 1);
-        cache.current.skipForcedCommit = true;
-        forceRender((revision) => revision + 1);
-      }
-    } else if (isUpdate && !Object.is(cache.current.appliedPayload, payload)) {
-      cache.current.appliedPayload = payload;
-      cache.current.appliedProps = props;
-      model.setPayload?.(payload);
-      if (isViewModelSimple(model)) {
-        viewModelPayloadVersions.set(model, (viewModelPayloadVersions.get(model) ?? 0) + 1);
-        cache.current.skipForcedCommit = true;
-        forceRender((revision) => revision + 1);
-      }
-    }
-  }, [payload]);
+    commit(state, payload, parentViewModel);
+  }, [payload, revision]);
 
-  if (cache.current.isSSR) {
-    const pending = cache.current.promise;
-    const isHydrated = useSyncExternalStore(
-      subscribeNoop,
-      getClientHydrated,
-      getServerHydrated,
-    );
-    if (reactUse && pending && (!_internals.isClient || !isHydrated)) {
-      reactUse(pending);
-    }
+  // Bind a reused VM before mount() starts work from its committed payload.
+  useCommitEffect(state.mount, EMPTY_ARR);
+
+  // Client mount starts in a layout effect, after hydration commits. Only
+  // server rendering can already have a mount promise at this point.
+  if (state.isSSR && state.serverMount && typeof reactUse === 'function') {
+    reactUse(state.serverMount);
   }
 
-  return model;
+  return state;
 }

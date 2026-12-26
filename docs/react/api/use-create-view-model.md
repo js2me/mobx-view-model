@@ -3,7 +3,7 @@
 <ReactImportDeprecationWarning />
 
 A hook that connects a [ViewModel](/api/view-models/overview) (or `ViewModelSimple`) to the React render tree, providing seamless MobX integration.  
-It is used inside the [`withViewModel()`](/react/api/with-view-model) HOC.  
+It shares its lifecycle implementation with [`withViewModel()`](/react/api/with-view-model).
 
 ## API Signature
 ```tsx
@@ -27,12 +27,24 @@ function useCreateViewModel<VM extends AnyViewModel>(
 
 When a [`ViewModelStore`](/api/view-model-store/interface) is present (via [`ViewModelsProvider`](/react/api/view-models-provider)), the hook creates the VM in React's render-phase registry on the client and registers it with the store's `connect()` method only when the component's commit effect runs. React hooks and VM instances created by the hook can read this registry during render; direct reads from the core store see only committed VM instances. A render pass discarded by React (for example, a duplicate fiber under `Suspense` in React 19) therefore never mutates the store or leaves an orphaned VM behind. Otherwise the hook creates the instance via `factory` / global config and calls `init` / `mount` locally. Cleanup uses [`unmount`](/api/view-model-store/interface#unmount-instance) (with store) or `unmount()` (without).
 
-Keep [`ViewModelsProvider.value`](/react/api/view-models-provider) stable while the component is mounted. To switch stores, remount the provider subtree.
+The store resolves the registration key through `generateId()` before any resource read. Consumers that share a key reuse the same model. On the client, React applies updates to a shared model at commit so that a discarded render cannot replace its payload. The last mounted consumer releases the model.
 
-::: tip SSR  
-With [`viewModelsConfig.mode = 'ssr'`](/api/view-models/view-models-config#mode) on **React 19+**, if `mount()` / `willMount()` returns a Promise, the hook waits for it with React [`use()`](https://react.dev/reference/react/use) during SSR and the first client hydration. Wrap the tree in [`Suspense`](https://react.dev/reference/react/Suspense) for a loading UI — the hook suspends before a parent HOC [`fallback`](/react/api/with-view-model#fallback) can render.
+Keep [`ViewModelsProvider.value`](/react/api/view-models-provider) stable while the component is mounted. To switch stores, remount the provider subtree. See [concurrent rendering](/react/api/with-view-model#concurrent-mode) for cleanup timing without a store.
 
-On **React 18**, `use()` is unavailable, so the hook does not wait: the component can render while `isMounted` is still `false`. Use [`withViewModel`](/react/api/with-view-model)'s [`fallback`](/react/api/with-view-model#fallback), or gate on `model.isMounted` when calling this hook directly.
+### Updating a simple model
+
+When a [`ViewModelSimple`](/api/view-models/view-model-simple) implements `setPayload`, the hook applies a new payload at commit and refreshes the component so it can read plain fields. Pass a stable payload reference to skip this work when the input is unchanged.
+
+If a layout effect changes state during that refresh, the hook checks the payload's own enumerable string keys and one level of nested fields. It compares getters and setters by reference without calling them. It permits one follow-up update. For changes that affect only a callback or deeply nested data, include a top-level value such as a revision number so the hook can distinguish the change from an inline object created on every render.
+
+::: tip SSR
+With [`viewModelsConfig.mode = 'ssr'`](/api/view-models/view-models-config#mode) on **React 19+**, the server waits for an async `mount()` or `willMount()` with React [`use()`](https://react.dev/reference/react/use). Wrap the tree in [`Suspense`](https://react.dev/reference/react/Suspense) to show loading UI while the server waits.
+
+Client mounting starts in a layout effect after the first render commits. Supply the same initial data on the server and the client.
+
+For models with the [`ViewModel`](/api/view-models/interface) lifecycle, [`withViewModel`](/react/api/with-view-model) tracks readiness during hydration. On **React 18**, which lacks `use()`, configure a [`fallback`](/react/api/with-view-model#fallback) for async mounting. When calling the hook directly, check `model.isMounted`.
+
+The wrapper renders `ViewModelSimple` immediately on the client. If it needs async data, track loading state in the model and check it in the view.
 :::
 
 ##  Usage  

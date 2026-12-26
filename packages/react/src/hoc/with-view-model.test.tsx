@@ -7,7 +7,6 @@ import {
 } from '@testing-library/react';
 import {
   action,
-  comparer,
   computed,
   makeObservable,
   observable,
@@ -30,6 +29,7 @@ import { observer } from 'mobx-react-lite';
 import { sleep } from 'yummies/async';
 import { callFunction } from 'yummies/common';
 import { createCounter } from 'yummies/complex';
+import { applyObservable, comparer, observableRef } from 'yummies/mobx';
 import type { AnyObject, EmptyObject, Maybe } from 'yummies/types';
 import {
   _internals,
@@ -701,6 +701,26 @@ describe('withViewModel', () => {
     `);
   });
 
+  test('shows the fallback when an unmounted VM starts a new async mount', async () => {
+    let finish!: () => void;
+    let pending: Promise<void> | undefined;
+    class PageVM extends ViewModelBase {
+      protected willMount() { return pending; }
+    }
+    const store = new ViewModelStoreBase();
+    const Page = withViewModel(PageVM, () => 'ready', { fallback: () => 'loading' });
+    const view = render(<ViewModelsProvider value={store}><Page /></ViewModelsProvider>);
+    const model = store.get(PageVM)!;
+    expect(view.container.textContent).toBe('ready');
+    act(() => model.unmount());
+    pending = new Promise<void>(resolve => { finish = resolve; });
+    act(() => { void model.mount(); });
+    expect(view.container.textContent).toBe('loading');
+    await act(async () => finish());
+    expect(view.container.textContent).toBe('ready');
+    view.unmount();
+  });
+
   test('renders fallback (times)', async () => {
     class VM extends ViewModelBaseMock {
       mount() {}
@@ -924,6 +944,59 @@ describe('withViewModel', () => {
     expect(useHookSpy).toHaveBeenCalledTimes(2);
   });
 
+  test('reactHook sees the current provider while the VM retains its original store', () => {
+    class VM extends ViewModelBaseMock {}
+    const first = new ViewModelStoreBaseMock();
+    const second = new ViewModelStoreBaseMock();
+    const reactHook = vi.fn();
+    const Component = withViewModel(VM, () => null, { id: 'retained', reactHook });
+    const tree = (store: ViewModelStore) => <ViewModelsProvider value={store}><Component /></ViewModelsProvider>;
+    const view = render(tree(first));
+    const model = first.get('retained');
+    expect(model).toBeInstanceOf(VM);
+    view.rerender(tree(second));
+    expect(reactHook.mock.lastCall?.[2]).toBe(second);
+    expect(first.get('retained')).toBe(model);
+    expect(second.get('retained')).toBeNull();
+    view.unmount();
+    expect(first.get('retained')).toBeNull();
+  });
+
+  test('memo preserves anchor lookup, provider changes and observed updates', () => {
+    class PageVM extends ViewModelBase {}
+    const first = new ViewModelStoreBase();
+    const second = new ViewModelStoreBase();
+    const value = observable.box('initial');
+    const reactHook = vi.fn();
+    const Anchor = () => null;
+    const Page = withViewModel(PageVM, () => <span>{value.get()}</span>, { memo: true, reactHook });
+    expect(Page.connect(Anchor)).toBe(Page);
+    const Lookup = () => {
+      const model = useViewModel(Page);
+      expect(model).toBeInstanceOf(PageVM);
+      expect(useViewModel(Anchor)).toBe(model);
+      return null;
+    };
+    const tree = (store: ViewModelStore) => (
+      <ViewModelsProvider value={store}>
+        <Page />
+        {store === first && <Lookup />}
+      </ViewModelsProvider>
+    );
+    const view = render(tree(first));
+    expect(first.get(Page)).toBeInstanceOf(PageVM);
+    expect(first.get(Anchor)).toBe(first.get(Page));
+    reactHook.mockClear();
+    view.rerender(tree(first));
+    act(() => runInAction(() => value.set('updated')));
+    expect(view.container.textContent).toBe('updated');
+    expect(reactHook).not.toHaveBeenCalled();
+    view.rerender(tree(second));
+    expect(reactHook.mock.lastCall?.[2]).toBe(second);
+    view.unmount();
+    expect(first.get(Page)).toBeNull();
+  });
+
   describe('payload manipulations', () => {
     test('View should be updated when payload is changed (no touching payload in View)', async () => {
       class VM extends ViewModelBaseMock<{ counter: number }> {}
@@ -1142,9 +1215,9 @@ describe('withViewModel', () => {
 
 
 
-    test('View should have actual payload state (comparePayload: comparer.identity)', async () => {
+    test('View should have actual payload state (comparePayload: identity)', async () => {
       await createTestPayloadChanges({
-        vmConfig: { comparePayload: comparer.identity },
+        vmConfig: { comparePayload: (a, b) => a === b },
         expectedCounterInPayload: 3,
         expectedRerendersCountInVMComponentView: 1,
       });
@@ -1501,8 +1574,7 @@ describe('withViewModel', () => {
         constructor(params?: Partial<ViewModelParams<EmptyObject, ParentVM>>) {
           super(params);
           this.showChild = false;
-          observable(this, 'showChild');
-          makeObservable(this);
+          applyObservable(this, [[observable, 'showChild']], viewModelsConfig.observable.viewModels.useDecorators);
         }
 
         mount() {
@@ -1616,6 +1688,62 @@ describe('withViewModel', () => {
   });
 
   describe('ViewModelSimple', () => {
+    test('updates every observed view of a shared VM without rerunning wrapper hooks', () => {
+      class Label {
+        text = '';
+        setPayload({ text }: { text: string }) { this.text = text; }
+      }
+      const store = new ViewModelStoreBase();
+      const config = { id: 'label', reactHook: vi.fn(), getPayload: vi.fn(props => props.payload) };
+      const Item = withViewModel(Label, ({ model }) => <span>{model.text}</span>, config);
+      const initial = { text: 'initial' };
+      const tree = (payload: typeof initial) => (
+        <ViewModelsProvider value={store}>
+          <Item payload={payload} />
+          <Item payload={initial} />
+        </ViewModelsProvider>
+      );
+      const view = render(tree(initial));
+      config.reactHook.mockClear();
+      config.getPayload.mockClear();
+      view.rerender(tree({ text: 'updated' }));
+      expect(view.getAllByText('updated')).toHaveLength(2);
+      expect(config.reactHook).toHaveBeenCalledTimes(2);
+      expect(config.getPayload).toHaveBeenCalledTimes(2);
+    });
+
+    test('keeps payload updates local to each nested simple view', () => {
+      class Label implements ViewModelSimple<{ text: string }> {
+        text = '';
+        setPayload({ text }: { text: string }) { this.text = text; }
+      }
+      const renderInner = vi.fn();
+      const Inner = withViewModel(Label, ({ model }) => {
+        renderInner();
+        return <span>{model.text}</span>;
+      });
+      const innerPayload = { text: 'inner' };
+      const Outer = withViewModel(Label, ({ model }) => (
+        <><span>{model.text}</span><Inner payload={innerPayload} /></>
+      ));
+
+      const view = render(<Outer payload={{ text: 'first' }} />);
+      const initialRenders = renderInner.mock.calls.length;
+      view.rerender(<Outer payload={{ text: 'second' }} />);
+      expect(view.getByText('second')).toBeDefined();
+      expect(view.getByText('inner')).toBeDefined();
+      expect(renderInner).toHaveBeenCalledTimes(initialRenders);
+    });
+
+    test('renders a simple model with its own isMounted field', () => {
+      class VM {
+        isMounted = false;
+      }
+      const Component = withViewModel(VM, ({ model }) => <div>{String(model.isMounted)}</div>);
+      render(<Component />);
+      expect(screen.getByText('false')).toBeDefined();
+    });
+
     test('renders (1 overload)', async () => {
       class VM implements ViewModelSimple {
         id: string = '1234';
@@ -1897,13 +2025,10 @@ describe('withViewModel', () => {
     const value = 1000;
 
     class DataStore {
-      @observable.ref
       requestingId: Maybe<number> = null;
 
-      @observable.ref
       loadedId: Maybe<number> = null;
 
-      @computed
       get id() {
         // Временный костыль
         if (this.loadedId != null) {
@@ -1914,7 +2039,7 @@ describe('withViewModel', () => {
       }
 
       constructor(params: { getValue?: () => Maybe<number> }) {
-        makeObservable(this);
+        makeObservable(this, { requestingId: observableRef, loadedId: observableRef, id: computed });
 
         if (params.getValue) {
           reaction(

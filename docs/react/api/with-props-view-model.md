@@ -62,12 +62,14 @@ export const Title = withPropsViewModel(TitleVM, ({ model }) => (
 
 ### Configuration
 
+Set [`memo: true`](/react/api/with-view-model#memo) to skip the wrapper and its payload update when every prop stays the same. For example, in a list of `<Page userId={id} />` elements, React can skip rows whose `userId` is unchanged. The view still observes MobX data.
+
 ```tsx
 export const Page = withPropsViewModel(
   PageVM,
   () => <div>...</div>,
   {
-    id: 'page',
+    memo: true,
     fallback: () => <div>loading...</div>,
   },
 );

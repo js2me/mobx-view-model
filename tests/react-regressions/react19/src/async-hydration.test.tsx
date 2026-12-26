@@ -6,6 +6,46 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToReadableStream, renderToString } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 
+test('synchronous hydration keeps the server DOM and runs each wrapper hook once', async () => {
+  const previousMode = viewModelsConfig.mode;
+  const previousIsClient = _internals.isClient;
+  const simpleHook = vi.fn();
+  const baseHook = vi.fn();
+  class PageVM extends ViewModelBase {}
+  class LabelVM {}
+  const Page = withViewModel(PageVM, () => <span>Page</span>, { reactHook: baseHook });
+  const Label = withViewModel(LabelVM, () => <span>Label</span>, { reactHook: simpleHook });
+  const tree = <><Page /><Label /></>;
+  const container = document.createElement('div');
+  const onRecoverableError = vi.fn();
+  let root: ReturnType<typeof hydrateRoot> | undefined;
+  try {
+    viewModelsConfig.mode = 'ssr';
+    _internals.isClient = false;
+    container.innerHTML = renderToString(tree);
+    const serverNodes = Array.from(container.childNodes);
+    expect(serverNodes).toHaveLength(2);
+    simpleHook.mockClear();
+    baseHook.mockClear();
+    _internals.isClient = true;
+    await act(async () => {
+      root = hydrateRoot(container, tree, { onRecoverableError });
+    });
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(container.childNodes).toHaveLength(serverNodes.length);
+    serverNodes.forEach((node, index) => {
+      expect(container.childNodes[index]).toBe(node);
+    });
+    expect(container.textContent).toBe('PageLabel');
+    expect(simpleHook).toHaveBeenCalledTimes(1);
+    expect(baseHook).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root?.unmount());
+    _internals.isClient = previousIsClient;
+    viewModelsConfig.mode = previousMode;
+  }
+});
+
 test('hydrates completed async SSR content while client mount is still pending', async () => {
   const previousMode = viewModelsConfig.mode;
   const previousIsClient = _internals.isClient;
